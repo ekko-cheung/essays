@@ -28,6 +28,7 @@ pub(super) struct LivePreview {
     content: Option<InputContent>,
     decorations: Vec<TextDecoration>,
     colors: Option<[Hsla; 3]>,
+    scroll_y: f64,
 }
 
 struct CodeBlock {
@@ -54,13 +55,17 @@ impl LivePreview {
         window: &mut Window,
         cx: &mut Context<TextareaState>,
     ) -> bool {
+        let scroll_y = state.scroll_y_f64();
+        let scrolled = self.scroll_y != scroll_y && !self.code_blocks.is_empty();
+        self.scroll_y = scroll_y;
         if state.marked_text_range(window, cx).is_some() {
-            return false;
+            return scrolled;
         }
         let source_changed = state.text().slice(..) != self.source.as_ref();
         if source_changed {
             let mut preview = Self::parse(state.value());
             preview.code_highlighter = self.code_highlighter.take();
+            preview.scroll_y = scroll_y;
             *self = preview;
         }
 
@@ -107,7 +112,7 @@ impl LivePreview {
         if state.decorations() != self.decorations {
             state.set_decorations(self.decorations.clone(), cx);
         }
-        source_changed
+        source_changed || scrolled || (editing_changed && !self.code_blocks.is_empty())
     }
 
     pub(super) fn code_backgrounds(
@@ -120,7 +125,7 @@ impl LivePreview {
         let ranges: Vec<_> = self
             .code_blocks
             .iter()
-            .map(|block| block.source.clone())
+            .map(|block| block.preview_range(&self.editing))
             .collect();
         let editor = editor.clone();
         // Paint behind the textarea, after its prepaint has published the current layout.
@@ -129,25 +134,28 @@ impl LivePreview {
                 |_, _, _| (),
                 move |bounds, (), window, cx| {
                     let state = editor.read(cx);
-                    let (Some(text_bounds), Some(line_height), Some(visible)) = (
-                        state.text_bounds(),
-                        state.line_height(),
-                        state.visible_row_range(),
-                    ) else {
+                    let Some(visible) = state.visible_row_range() else {
                         return;
                     };
-                    let viewport = bounds.intersect(&text_bounds);
+                    let input_bounds = state.input_bounds();
+                    let padding_x = px(10.);
+                    let padding_y = px(6.);
+                    let viewport = bounds.intersect(&Bounds::from_corners(
+                        point(
+                            input_bounds.left() - padding_x,
+                            input_bounds.top() - padding_y,
+                        ),
+                        point(
+                            input_bounds.right() + padding_x,
+                            input_bounds.bottom() + padding_y,
+                        ),
+                    ));
                     let color = super::theme::markdown_code_background(cx);
                     let text = state.text();
-                    let map = state.display_map();
-                    let visible_start = text.line_start_offset(visible.start);
+                    // The preceding row can still have padding inside the viewport.
+                    let previous_start = text.line_start_offset(visible.start.saturating_sub(1));
                     let visible_end = text.line_start_offset(visible.end);
-                    let first_block = ranges.partition_point(|range| range.end <= visible_start);
-                    let row_y = |row: usize| {
-                        text_bounds.top()
-                            + px((row as f64 * f64::from(f32::from(line_height))
-                                + state.scroll_y_f64()) as f32)
-                    };
+                    let first_block = ranges.partition_point(|range| range.end <= previous_start);
                     window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
                         for range in ranges[first_block..]
                             .iter()
@@ -155,16 +163,30 @@ impl LivePreview {
                         {
                             let first = text.offset_to_point(range.start).row;
                             let last = text.offset_to_point(range.end.saturating_sub(1)).row;
-                            if let (Some(first), Some(last)) = (
-                                map.buffer_line_to_display_row_range(first),
-                                map.buffer_line_to_display_row_range(last),
-                            ) {
-                                let rect = Bounds::from_corners(
-                                    point(viewport.left(), row_y(first.start)),
-                                    point(viewport.right(), row_y(last.end)),
-                                );
-                                window.paint_quad(fill(rect, color).corner_radii(px(4.)));
+                            let start = text.line_start_offset(first);
+                            let end = text.line_end_offset(last);
+                            let top = state
+                                .range_to_bounds(&(start..start))
+                                .map_or(viewport.top(), |row| row.top());
+                            let bottom = if last < visible.start {
+                                let start = text.line_start_offset(visible.start);
+                                let Some(row) = state.range_to_bounds(&(start..start)) else {
+                                    continue;
+                                };
+                                row.top()
+                            } else {
+                                state
+                                    .range_to_bounds(&(end..end))
+                                    .map_or(viewport.bottom(), |row| row.bottom())
+                            };
+                            if bottom + padding_y <= viewport.top() {
+                                continue;
                             }
+                            let rect = Bounds::from_corners(
+                                point(viewport.left(), top - padding_y),
+                                point(viewport.right(), bottom + padding_y),
+                            );
+                            window.paint_quad(fill(rect, color).corner_radii(px(4.)));
                         }
                     });
                 },
@@ -291,10 +313,7 @@ impl LivePreview {
             .chain(
                 self.code_blocks
                     .iter()
-                    .filter(|block| {
-                        block.source.end < self.editing.start
-                            || block.source.start > self.editing.end
-                    })
+                    .filter(|block| !block.is_editing(&self.editing))
                     .flat_map(|block| block.fences.iter().map(|range| (range, "hide"))),
             )
             .try_fold(plain.clone(), |content, (range, label)| {
@@ -391,6 +410,18 @@ impl LivePreview {
 }
 
 impl CodeBlock {
+    fn is_editing(&self, editing: &Range<usize>) -> bool {
+        self.source.start <= editing.end && self.source.end >= editing.start
+    }
+
+    fn preview_range(&self, editing: &Range<usize>) -> Range<usize> {
+        if self.is_editing(editing) || self.body.is_empty() {
+            self.source.clone()
+        } else {
+            self.body.clone()
+        }
+    }
+
     fn new(range: Range<usize>, code: &markdown::mdast::Code, source: &str) -> Self {
         let raw = &source[range.clone()];
         let mut block = Self {
@@ -535,8 +566,14 @@ mod tests {
             .map(|span| span.token().text().as_ref())
             .collect();
         assert_eq!(hidden, ["~~~~js", "~~~~", "```rust"]);
+        let block = &preview.code_blocks[0];
+        assert_eq!(
+            &source[block.preview_range(&preview.editing)],
+            "> const a = 1;\r\n"
+        );
         let cursor = source.find("const").unwrap();
         preview.editing = cursor..cursor;
+        assert_eq!(block.preview_range(&preview.editing), block.source);
         let content = preview.content_for_preview();
         let hidden: Vec<_> = content
             .tokens()

@@ -147,9 +147,9 @@ impl Workspace {
             }),
             cx.observe_in(&live_editor, window, |this, editor, window, cx| {
                 if this.service.settings().view == View::Live {
-                    let source_changed =
+                    let preview_changed =
                         editor.update(cx, |state, cx| this.live_preview.update(state, window, cx));
-                    if source_changed {
+                    if preview_changed {
                         cx.notify();
                     }
                 }

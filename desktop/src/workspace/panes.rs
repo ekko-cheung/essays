@@ -1182,12 +1182,31 @@ impl Workspace {
                                 .h(relative(1.))
                                 .appearance(false)
                                 .aria_label("Markdown live preview")
-                                .token(|token, _, _| {
+                                .token(|token, _, cx| {
                                     let label = token.token().id();
-                                    if label.as_ref() == "hide" {
-                                        div().size(px(0.))
-                                    } else {
-                                        div().child(label.clone())
+                                    match label.as_ref() {
+                                        "hide" => div().size(px(0.)),
+                                        "☐" | "☑" => div()
+                                            .flex()
+                                            .items_center()
+                                            .h(token.line_height())
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .size(px(16.))
+                                                    .rounded(px(3.))
+                                                    .border_1()
+                                                    .border_color(cx.theme().foreground)
+                                                    .when(label.as_ref() == "☑", |box_| {
+                                                        box_.child(
+                                                            Icon::new(IconName::Check)
+                                                                .size(px(12.)),
+                                                        )
+                                                    }),
+                                            ),
+                                        _ => div().child(label.clone()),
                                     }
                                 }),
                             &settings.markdown,
