@@ -682,7 +682,7 @@ impl Render for Workspace {
                             resizable_panel()
                                 .size(px(settings.sidebar_width.unwrap_or(218.)))
                                 .size_range(px(150.)..px(420.))
-                                .child(self.sidebar(cx)),
+                                .child(self.sidebar(settings.sync.enabled, cx)),
                         )
                         .child(
                             resizable_panel()

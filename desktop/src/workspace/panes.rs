@@ -2,7 +2,7 @@ use super::*;
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::assets::IconName as WorkspaceIcon;
 use gpui_kit::component::{
-    Icon, IconName, Selectable, Sizable,
+    Disableable, Icon, IconName, Selectable, Sizable,
     checkbox::Checkbox,
     input::{Editor, Input, Textarea},
     menu::{DropdownMenu, PopupMenu, PopupMenuItem},
@@ -39,7 +39,7 @@ impl Render for NotebookDrag {
 }
 
 impl Workspace {
-    pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn sidebar(&self, sync_enabled: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let toolbar = div()
             .h_flex()
             .justify_between()
@@ -115,6 +115,21 @@ impl Workspace {
                     )
                     .children(self.notebook_rows(cx))
                     .child(self.filters(cx)),
+            )
+            .child(
+                div().px_2().py_2().child(
+                    Button::new("sync-now")
+                        .outline()
+                        .small()
+                        .w_full()
+                        .label(if self.syncing { "Syncing" } else { "Sync now" })
+                        .loading(self.syncing)
+                        .disabled(!sync_enabled)
+                        .when(!sync_enabled, |button| {
+                            button.tooltip("Enable sync in Settings")
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.sync_now(cx))),
+                ),
             )
             .child(
                 div()
