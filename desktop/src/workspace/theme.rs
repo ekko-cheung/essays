@@ -1,65 +1,114 @@
 use crate::settings::{Appearance, MarkdownTypography};
 use gpui_kit::{
-    App, FontWeight, HighlightStyle, Hsla, StyleRefinement, Styled, Window,
+    App, FontWeight, HighlightStyle, Hsla, Pixels, StyleRefinement, Styled, Window,
     component::{
         ActiveTheme, Theme, ThemeMode,
         text::{TextView, TextViewStyle},
     },
-    px, relative, rems, rgb,
+    hsla, px, relative, rems, rgb, transparent_black,
 };
 
 struct Palette {
     editor: u32,
     list: u32,
     sidebar: u32,
-    foreground: u32,
-    secondary: u32,
-    muted: u32,
-    border: u32,
     accent: u32,
     action: u32,
     on_accent: u32,
     danger: u32,
     code_background: u32,
     code_foreground: u32,
-    selection_tint: u32,
     selected_opacity: f32,
+}
+
+const DARK_FOREGROUND: Hsla = hsla(0., 0., 1., 0.92);
+const DARK_SECONDARY_FOREGROUND: Hsla = hsla(0., 0., 1., 0.60);
+const DARK_MUTED_FOREGROUND: Hsla = hsla(0., 0., 1., 0.38);
+const DARK_DIVIDER: Hsla = hsla(0., 0., 1., 0.06);
+const DARK_INPUT_BORDER: Hsla = hsla(0., 0., 1., 0.08);
+const DARK_ACCENT: u32 = 0x5b8def;
+const DARK_LIST_HOVER: Hsla = hsla(0., 0., 1., 0.04);
+const DARK_SEARCH_BACKGROUND: u32 = 0x15181c;
+const DARK_SCROLLBAR_THUMB: Hsla = hsla(0., 0., 1., 0.12);
+const DARK_SCROLLBAR_HOVER: Hsla = hsla(0., 0., 1., 0.24);
+const METADATA_MAX_SATURATION: f32 = 0.42;
+
+pub(super) const NOTE_LIST_OVERDRAW: Pixels = px(240.);
+pub(super) const NOTE_CARD_MARGIN: Pixels = px(8.);
+pub(super) const NOTE_CARD_GAP: Pixels = px(4.);
+pub(super) const NOTE_CARD_PADDING_X: Pixels = px(14.);
+pub(super) const NOTE_CARD_PADDING_Y: Pixels = px(12.);
+pub(super) const NOTE_SELECTION_WIDTH: Pixels = px(2.);
+pub(super) const SMALL_RADIUS: Pixels = px(6.);
+pub(super) const CARD_RADIUS: Pixels = px(8.);
+pub(super) const NOTE_TITLE_SIZE: Pixels = px(14.);
+pub(super) const NOTE_TITLE_LINE_HEIGHT: Pixels = px(20.);
+pub(super) const NOTE_SUMMARY_SIZE: Pixels = px(13.);
+pub(super) const NOTE_SUMMARY_LINE_HEIGHT: Pixels = px(17.);
+pub(super) const METADATA_SIZE: Pixels = px(11.);
+pub(super) const METADATA_LINE_HEIGHT: Pixels = px(15.);
+pub(super) const STATUS_DOT_SIZE: Pixels = px(7.);
+pub(super) const TAG_HEIGHT: Pixels = px(20.);
+pub(super) const TAG_PADDING: Pixels = px(6.);
+pub(super) const TAG_MAX_WIDTH: Pixels = px(120.);
+pub(super) const TAG_FILL_OPACITY: f32 = 0.15;
+
+pub(super) const SIDEBAR_INSET: Pixels = px(8.);
+pub(super) const SIDEBAR_ROW_HEIGHT: Pixels = px(33.);
+pub(super) const SIDEBAR_ROW_GAP: Pixels = px(2.);
+pub(super) const SIDEBAR_ICON_GAP: Pixels = px(4.);
+pub(super) const SIDEBAR_SECTION_GAP: Pixels = px(12.);
+pub(super) const SIDEBAR_TREE_INDENT: Pixels = px(12.);
+pub(super) const SIDEBAR_ACTION_WIDTH: Pixels = px(20.);
+pub(super) const SIDEBAR_ROW_TEXT_SIZE: Pixels = px(13.);
+pub(super) const SIDEBAR_COUNT_SIZE: Pixels = px(12.);
+
+pub(super) const SEARCH_HEIGHT: Pixels = px(34.);
+pub(super) const EMPTY_STATE_ICON_SIZE: Pixels = px(32.);
+pub(super) const EMPTY_STATE_LABEL_SIZE: Pixels = px(14.);
+pub(super) const EMPTY_STATE_ICON_OPACITY: f32 = 0.30;
+pub(super) const EMPTY_STATE_GAP: Pixels = px(12.);
+pub(super) const EMPTY_STATE_PADDING: Pixels = px(16.);
+
+const LATIN_UI_FONTS: [&str; 3] = ["Inter", "Segoe UI Variable", "Segoe UI"];
+const CJK_UI_FALLBACK: &str = "Microsoft YaHei UI";
+
+pub(super) fn ui_font(cx: &App) -> gpui_kit::Font {
+    use std::sync::OnceLock;
+
+    static FALLBACKS: OnceLock<gpui_kit::FontFallbacks> = OnceLock::new();
+    let fallbacks = FALLBACKS
+        .get_or_init(|| gpui_kit::FontFallbacks::from_fonts(vec![CJK_UI_FALLBACK.to_owned()]));
+    gpui_kit::Font {
+        fallbacks: Some(fallbacks.clone()),
+        ..gpui_kit::font(cx.theme().font_family.clone())
+    }
 }
 
 const LIGHT: Palette = Palette {
     editor: 0xffffff,
     list: 0xfafbfc,
     sidebar: 0xf2f3f7,
-    foreground: 0x1d2129,
-    secondary: 0x4e5663,
-    muted: 0x626b7b,
-    border: 0xe6e8ed,
     accent: 0x4f6df5,
     action: 0x405ed8,
     on_accent: 0xffffff,
     danger: 0xc8323c,
     code_background: 0xf0f1f5,
     code_foreground: 0xb4308b,
-    selection_tint: 0x4f6df5,
     selected_opacity: 0.12,
 };
 
 const DARK: Palette = Palette {
-    editor: 0x1e1f24,
-    list: 0x1a1b20,
-    sidebar: 0x141519,
-    foreground: 0xe7e9ee,
-    secondary: 0xb4b9c4,
-    muted: 0x9ba2b0,
-    border: 0x2a2c33,
-    accent: 0x7b94ff,
-    action: 0x7b94ff,
+    editor: 0x1f2329,
+    list: 0x1a1d22,
+    sidebar: 0x14161a,
+    accent: DARK_ACCENT,
+    action: DARK_ACCENT,
     on_accent: 0x10131c,
     danger: 0xff6369,
     code_background: 0x272930,
     code_foreground: 0xf08fd0,
-    selection_tint: 0x6f8cff,
-    selected_opacity: 0.18,
+    selected_opacity: 0.14,
 };
 
 pub(super) fn apply_appearance(appearance: Appearance, window: &mut Window, cx: &mut App) {
@@ -70,14 +119,36 @@ pub(super) fn apply_appearance(appearance: Appearance, window: &mut Window, cx: 
     };
     Theme::change(mode, Some(window), cx);
     let palette = if mode.is_dark() { &DARK } else { &LIGHT };
+    let font_family = cfg!(target_os = "windows").then(|| {
+        let installed = cx.text_system().all_font_names();
+        LATIN_UI_FONTS
+            .into_iter()
+            .find(|family| installed.iter().any(|name| name == family))
+            .unwrap_or(LATIN_UI_FONTS[2])
+    });
     Theme::update(cx, |theme| {
+        if let Some(font_family) = font_family {
+            theme.font_family = font_family.into();
+        }
+        theme.radius = SMALL_RADIUS;
+        theme.radius_lg = CARD_RADIUS;
+        theme.focus_ring = false;
         let colors = &mut theme.colors;
-        let accent = gpui_kit::Hsla::from(rgb(palette.accent));
+        let accent = Hsla::from(rgb(palette.accent));
         colors.background = rgb(palette.editor).into();
-        colors.foreground = rgb(palette.foreground).into();
-        colors.muted_foreground = rgb(palette.muted).into();
-        colors.border = rgb(palette.border).into();
-        colors.input = colors.border;
+        if mode.is_dark() {
+            colors.foreground = DARK_FOREGROUND;
+            colors.secondary_foreground = DARK_SECONDARY_FOREGROUND;
+            colors.muted_foreground = DARK_MUTED_FOREGROUND;
+            colors.border = DARK_DIVIDER;
+            colors.input = DARK_INPUT_BORDER;
+        } else {
+            colors.foreground = rgb(0x1d2129).into();
+            colors.secondary_foreground = rgb(0x4e5663).into();
+            colors.muted_foreground = rgb(0x626b7b).into();
+            colors.border = rgb(0xe6e8ed).into();
+            colors.input = colors.border;
+        }
         colors.accent = if mode.is_dark() {
             gpui_kit::white().opacity(0.06)
         } else {
@@ -86,7 +157,6 @@ pub(super) fn apply_appearance(appearance: Appearance, window: &mut Window, cx: 
         colors.accent_foreground = colors.foreground;
         colors.muted = colors.background.blend(colors.accent);
         colors.secondary = colors.muted;
-        colors.secondary_foreground = rgb(palette.secondary).into();
         colors.primary = rgb(palette.action).into();
         colors.primary_foreground = rgb(palette.on_accent).into();
         colors.primary_hover = colors
@@ -119,17 +189,26 @@ pub(super) fn apply_appearance(appearance: Appearance, window: &mut Window, cx: 
             .button_danger
             .blend(colors.button_danger_foreground.opacity(0.15));
         colors.overlay = Hsla::from(rgb(0x0a0c14)).opacity(0.45);
-        colors.scrollbar_thumb = colors.muted_foreground.opacity(0.40);
-        colors.scrollbar_thumb_hover = colors.muted_foreground.opacity(0.65);
+        colors.scrollbar = transparent_black();
+        if mode.is_dark() {
+            colors.scrollbar_thumb = DARK_SCROLLBAR_THUMB;
+            colors.scrollbar_thumb_hover = DARK_SCROLLBAR_HOVER;
+        } else {
+            colors.scrollbar_thumb = colors.muted_foreground.opacity(0.40);
+            colors.scrollbar_thumb_hover = colors.muted_foreground.opacity(0.65);
+        }
         colors.sidebar = rgb(palette.sidebar).into();
         colors.sidebar_foreground = colors.foreground;
         colors.sidebar_border = colors.border;
-        colors.sidebar_accent =
-            Hsla::from(rgb(palette.selection_tint)).opacity(palette.selected_opacity);
+        colors.sidebar_accent = accent.opacity(palette.selected_opacity);
         colors.sidebar_accent_foreground = colors.foreground;
         colors.list = rgb(palette.list).into();
         colors.list_head = colors.list;
-        colors.list_hover = colors.accent;
+        colors.list_hover = if mode.is_dark() {
+            DARK_LIST_HOVER
+        } else {
+            colors.accent
+        };
         colors.list_active = colors.sidebar_accent;
         colors.list_active_border = accent.opacity(0.30);
         colors.tab_bar_segmented = colors.accent;
@@ -141,6 +220,22 @@ pub(super) fn apply_appearance(appearance: Appearance, window: &mut Window, cx: 
         colors.table_head = colors.muted;
         colors.table_head_foreground = colors.foreground;
     });
+    // The component projects the shared divider color as the active track's border.
+    let base = gpui_kit::base::Theme::global_mut(cx);
+    let styles = base
+        .scrollbar
+        .styles()
+        .clone()
+        .track_active(|style| style.border_color(transparent_black()));
+    base.scrollbar = base.scrollbar.clone().with_styles(styles);
+}
+
+pub(super) fn search_background(cx: &App) -> Hsla {
+    if cx.theme().is_dark() {
+        rgb(DARK_SEARCH_BACKGROUND).into()
+    } else {
+        cx.theme().background
+    }
 }
 
 pub(super) fn metadata_color(color: &str) -> Option<Hsla> {
@@ -151,6 +246,32 @@ pub(super) fn metadata_color(color: &str) -> Option<Hsla> {
     u32::from_str_radix(hex, 16)
         .ok()
         .map(|value| rgb(value).into())
+}
+
+pub(super) fn status_color(color: &str, cx: &App) -> Option<Hsla> {
+    metadata_color(color).map(|color| {
+        let lightness = if cx.theme().is_dark() {
+            color.l.clamp(0.52, 0.64)
+        } else {
+            color.l.clamp(0.32, 0.48)
+        };
+        hsla(
+            color.h,
+            color.s.min(METADATA_MAX_SATURATION),
+            lightness,
+            color.a,
+        )
+    })
+}
+
+pub(super) fn tag_color(color: &str, cx: &App) -> Hsla {
+    let color = metadata_color(color).unwrap_or(cx.theme().muted_foreground);
+    let lightness = if cx.theme().is_dark() {
+        color.l.clamp(0.70, 0.80)
+    } else {
+        color.l.clamp(0.22, 0.34)
+    };
+    hsla(color.h, color.s.min(METADATA_MAX_SATURATION), lightness, 1.)
 }
 
 pub(super) fn markdown_code_background(cx: &App) -> Hsla {
@@ -229,7 +350,7 @@ pub(super) fn style_markdown_preview(
         .line_height(relative(1.6))
         .inline_code_style(with_markdown_family(
             StyleRefinement::default()
-                .rounded_sm()
+                .rounded(SMALL_RADIUS)
                 .px_1()
                 .text_size(code_size),
             typography,
@@ -244,7 +365,8 @@ pub(super) fn style_markdown_preview(
                 .bg(theme.ring.opacity(0.06))
                 .border_l_2()
                 .border_color(theme.ring.opacity(0.65))
-                .rounded_r_md()
+                .rounded_tr(SMALL_RADIUS)
+                .rounded_br(SMALL_RADIUS)
                 .px_4()
                 .py_3()
                 .text_color(theme.secondary_foreground),

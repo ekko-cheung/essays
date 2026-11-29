@@ -1,11 +1,23 @@
+use super::theme::{
+    CARD_RADIUS, EMPTY_STATE_GAP, EMPTY_STATE_ICON_OPACITY, EMPTY_STATE_ICON_SIZE,
+    EMPTY_STATE_LABEL_SIZE, EMPTY_STATE_PADDING, METADATA_LINE_HEIGHT, METADATA_SIZE,
+    NOTE_CARD_GAP, NOTE_CARD_MARGIN, NOTE_CARD_PADDING_X, NOTE_CARD_PADDING_Y,
+    NOTE_SELECTION_WIDTH, NOTE_SUMMARY_LINE_HEIGHT, NOTE_SUMMARY_SIZE, NOTE_TITLE_LINE_HEIGHT,
+    NOTE_TITLE_SIZE, SEARCH_HEIGHT, SIDEBAR_ACTION_WIDTH, SIDEBAR_COUNT_SIZE, SIDEBAR_ICON_GAP,
+    SIDEBAR_INSET, SIDEBAR_ROW_GAP, SIDEBAR_ROW_HEIGHT, SIDEBAR_ROW_TEXT_SIZE, SIDEBAR_SECTION_GAP,
+    SIDEBAR_TREE_INDENT, SMALL_RADIUS, STATUS_DOT_SIZE, TAG_FILL_OPACITY, TAG_HEIGHT,
+    TAG_MAX_WIDTH, TAG_PADDING,
+};
 use super::*;
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::assets::IconName as WorkspaceIcon;
 use gpui_kit::component::{
     Disableable, Icon, IconName, Selectable, Sizable,
+    button::ButtonCustomVariant,
     checkbox::Checkbox,
     input::{Editor, Input, Textarea},
     menu::{DropdownMenu, PopupMenu, PopupMenuItem},
+    scroll::ScrollableElement,
     tab::{Tab, TabBar},
     text::TextView,
     tooltip::Tooltip,
@@ -30,7 +42,7 @@ impl Render for NotebookDrag {
             .px_3()
             .py_1()
             .border_1()
-            .rounded(cx.theme().radius)
+            .rounded(SMALL_RADIUS)
             .border_color(cx.theme().border)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
@@ -39,26 +51,28 @@ impl Render for NotebookDrag {
 }
 
 impl Workspace {
-    pub(super) fn sidebar(&self, sync_enabled: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn sidebar(
+        &self,
+        sync_enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let all_notes = self.query.notebook_id.is_none();
+        let tree_scroll = window
+            .use_keyed_state("notebook-tree-scroll", cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
         let toolbar = div()
             .h_flex()
-            .justify_between()
-            .gap_2()
-            .pl_4()
-            .pr_3()
-            .pt_3()
-            .pb_1()
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(cx.theme().muted_foreground)
-                    .child("NOTEBOOKS"),
-            )
+            .px(SIDEBAR_INSET * 2.)
+            .pt(SIDEBAR_SECTION_GAP)
+            .pb(SIDEBAR_ICON_GAP)
+            .child(section_heading("NOTEBOOKS", cx))
             .child(
                 Button::new("new-notebook")
                     .ghost()
-                    .small()
+                    .xsmall()
+                    .rounded(SMALL_RADIUS)
                     .icon(IconName::Plus)
                     .accessibility_label("New notebook")
                     .tooltip("New notebook…")
@@ -66,6 +80,57 @@ impl Workspace {
                         this.notebook_dialog(None, None, window, cx)
                     })),
             );
+        let navigation = div()
+            .id("notebook-tree")
+            .v_flex()
+            .flex_1()
+            .min_h_0()
+            .gap(SIDEBAR_ROW_GAP)
+            .px(SIDEBAR_INSET)
+            .overflow_y_scroll()
+            .track_scroll(&tree_scroll)
+            .child(
+                Button::new("all-notes")
+                    .ghost()
+                    .small()
+                    .h(SIDEBAR_ROW_HEIGHT)
+                    .rounded(SMALL_RADIUS)
+                    .w_full()
+                    .accessibility_label("All notes")
+                    .selected(all_notes)
+                    .when(all_notes, |button| {
+                        button
+                            .bg(cx.theme().sidebar_accent)
+                            .text_color(cx.theme().sidebar_accent_foreground)
+                    })
+                    .child(
+                        div()
+                            .h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(SIDEBAR_ICON_GAP)
+                            .pl(SIDEBAR_ACTION_WIDTH + SIDEBAR_ICON_GAP)
+                            .child(
+                                workspace_icon(WorkspaceIcon::Layers).text_color(if all_notes {
+                                    cx.theme().ring
+                                } else {
+                                    cx.theme().muted_foreground
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(SIDEBAR_ROW_TEXT_SIZE)
+                                    .child("All notes"),
+                            ),
+                    )
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.select_notebook(None, window, cx)),
+                    ),
+            )
+            .children(self.notebook_rows(window.last_input_was_touch(), cx))
+            .child(self.filters(cx));
         div()
             .v_flex()
             .size_full()
@@ -75,74 +140,27 @@ impl Workspace {
             .child(toolbar)
             .child(
                 div()
-                    .id("notebook-tree")
                     .v_flex()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .gap_0p5()
-                    .px_2()
-                    .overflow_y_scroll()
-                    .child(
-                        Button::new("all-notes")
-                            .ghost()
-                            .small()
-                            .w_full()
-                            .accessibility_label("All notes")
-                            .selected(self.query.notebook_id.is_none())
-                            .when(self.query.notebook_id.is_none(), |button| {
-                                button
-                                    .bg(cx.theme().sidebar_accent)
-                                    .text_color(cx.theme().sidebar_accent_foreground)
-                            })
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .flex_1()
-                                    .gap_1()
-                                    .pl_6()
-                                    .child(workspace_icon(WorkspaceIcon::Layers).text_color(
-                                        if self.query.notebook_id.is_none() {
-                                            cx.theme().ring
-                                        } else {
-                                            cx.theme().muted_foreground
-                                        },
-                                    ))
-                                    .child(div().truncate().child("All notes")),
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.select_notebook(None, window, cx)
-                            })),
-                    )
-                    .children(self.notebook_rows(cx))
-                    .child(self.filters(cx)),
+                    .child(navigation)
+                    .vertical_scrollbar(&tree_scroll),
             )
-            .child(
-                div().px_2().py_2().child(
-                    Button::new("sync-now")
-                        .outline()
-                        .small()
-                        .w_full()
-                        .label(if self.syncing { "Syncing" } else { "Sync now" })
-                        .loading(self.syncing)
-                        .disabled(!sync_enabled)
-                        .when(!sync_enabled, |button| {
-                            button.tooltip("Enable sync in Settings")
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.sync_now(cx))),
-                ),
-            )
+            .child(self.sidebar_sync(sync_enabled, cx))
             .child(
                 div()
                     .h_flex()
                     .justify_between()
-                    .gap_1()
-                    .p_2()
+                    .gap(SIDEBAR_ICON_GAP)
+                    .p(SIDEBAR_INSET)
                     .border_t_1()
                     .border_color(cx.theme().sidebar_border)
                     .child(
                         Button::new("settings")
                             .ghost()
                             .small()
+                            .rounded(SMALL_RADIUS)
                             .flex_1()
                             .text_color(cx.theme().secondary_foreground)
                             .accessibility_label("Settings")
@@ -162,6 +180,7 @@ impl Workspace {
                         Button::new("help")
                             .ghost()
                             .small()
+                            .rounded(SMALL_RADIUS)
                             .icon(workspace_icon(WorkspaceIcon::CircleQuestionMark))
                             .accessibility_label("Keyboard shortcuts")
                             .tooltip("Keyboard shortcuts…")
@@ -170,6 +189,60 @@ impl Workspace {
                             ),
                     ),
             )
+    }
+
+    fn sidebar_sync(&self, sync_enabled: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let last_sync = self
+            .service
+            .last_sync_at()
+            .ok()
+            .flatten()
+            .and_then(DateTime::<Utc>::from_timestamp_millis);
+        let theme = cx.theme();
+        let style = ButtonCustomVariant::new(cx)
+            .foreground(theme.secondary_foreground)
+            .hover(theme.list_hover)
+            .active(theme.accent);
+        div()
+            .v_flex()
+            .gap(SIDEBAR_ICON_GAP)
+            .p(SIDEBAR_INSET)
+            .child(
+                div()
+                    .h(SIDEBAR_ROW_HEIGHT)
+                    .border_1()
+                    .border_color(theme.sidebar_border)
+                    .rounded(SMALL_RADIUS)
+                    .child(
+                        Button::new("sync-now")
+                            .custom(style)
+                            .small()
+                            .h_full()
+                            .rounded(SMALL_RADIUS)
+                            .w_full()
+                            .label(if self.syncing { "Syncing" } else { "Sync now" })
+                            .loading(self.syncing)
+                            .disabled(!sync_enabled)
+                            .when(!sync_enabled, |button| {
+                                button.tooltip("Enable sync in Settings")
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.sync_now(cx))),
+                    ),
+            )
+            .when_some(last_sync, |footer, date| {
+                footer.child(
+                    div()
+                        .px(SIDEBAR_ICON_GAP)
+                        .text_center()
+                        .text_size(METADATA_SIZE)
+                        .line_height(METADATA_LINE_HEIGHT)
+                        .text_color(theme.muted_foreground)
+                        .child(format!(
+                            "Last synced {}",
+                            date.with_timezone(&Local).format("%x %H:%M")
+                        )),
+                )
+            })
     }
 
     fn filters(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -198,9 +271,7 @@ impl Workspace {
             filter_row(
                 format!("filter-tag-{id}"),
                 &tag.name,
-                workspace_icon(WorkspaceIcon::Tag).text_color(
-                    super::theme::metadata_color(&tag.color).unwrap_or(cx.theme().muted_foreground),
-                ),
+                workspace_icon(WorkspaceIcon::Tag).text_color(theme::tag_color(&tag.color, cx)),
                 Some(tag.note_count),
                 self.query.tag_ids.contains(&id),
                 cx,
@@ -213,11 +284,11 @@ impl Workspace {
         div()
             .v_flex()
             .child(
-                filter_section(cx)
+                filter_section()
                     .child(
                         div()
                             .h_flex()
-                            .px_2()
+                            .px(SIDEBAR_INSET)
                             .child(section_heading("STATUS", cx))
                             .when(active, |header| {
                                 header.child(
@@ -237,6 +308,7 @@ impl Workspace {
                                 Button::new("manage-statuses")
                                     .ghost()
                                     .xsmall()
+                                    .rounded(SMALL_RADIUS)
                                     .icon(workspace_icon(WorkspaceIcon::SlidersVertical))
                                     .accessibility_label("Manage statuses")
                                     .tooltip("Manage statuses")
@@ -262,16 +334,17 @@ impl Workspace {
                     ),
             )
             .child(
-                filter_section(cx)
+                filter_section()
                     .child(
                         div()
                             .h_flex()
-                            .px_2()
+                            .px(SIDEBAR_INSET)
                             .child(section_heading("TAGS", cx))
                             .child(
                                 Button::new("manage-tags")
                                     .ghost()
                                     .xsmall()
+                                    .rounded(SMALL_RADIUS)
                                     .icon(workspace_icon(WorkspaceIcon::SlidersVertical))
                                     .accessibility_label("Manage tags")
                                     .tooltip("Manage tags")
@@ -284,8 +357,8 @@ impl Workspace {
                     .when(self.tags.is_empty(), |section| {
                         section.child(
                             div()
-                                .px_2()
-                                .text_xs()
+                                .px(SIDEBAR_INSET)
+                                .text_size(METADATA_SIZE)
                                 .text_color(cx.theme().muted_foreground)
                                 .child("No tags yet."),
                         )
@@ -293,7 +366,7 @@ impl Workspace {
             )
     }
 
-    fn notebook_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn notebook_rows(&self, touch: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use std::collections::HashMap;
         let ids: HashSet<_> = self.notebooks.iter().map(|n| n.id.as_str()).collect();
         let mut children: HashMap<Option<&str>, Vec<&Notebook>> = HashMap::new();
@@ -311,7 +384,7 @@ impl Workspace {
         let mut rows = Vec::new();
         while let Some((node, depth)) = stack.pop() {
             let nested = children.get(&Some(node.id.as_str()));
-            rows.push(self.notebook_row(node, depth, nested.is_some(), cx));
+            rows.push(self.notebook_row(node, depth, nested.is_some(), touch, cx));
             if !self.collapsed.contains(&node.id) {
                 stack.extend(
                     nested
@@ -330,8 +403,11 @@ impl Workspace {
         notebook: &Notebook,
         depth: usize,
         has_children: bool,
+        touch: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        const ROW_HOVER_GROUP: &str = "notebook-row";
+
         let id = notebook.id.clone();
         let row_id: SharedString = id.clone().into();
         let selected = self.query.notebook_id.as_ref() == Some(&id);
@@ -348,15 +424,28 @@ impl Workspace {
         let accent = cx.theme().ring;
         let notebook = notebook.clone();
         let entity = cx.entity().downgrade();
-        let indent = rems(0.75 * depth.min(12) as f32);
+        let indent = SIDEBAR_TREE_INDENT * depth.min(12) as f32;
+        let hover = if selected {
+            cx.theme().sidebar_accent
+        } else {
+            cx.theme().list_hover
+        };
+        let notebook_button = ButtonCustomVariant::new(cx).foreground(if selected {
+            cx.theme().sidebar_accent_foreground
+        } else {
+            cx.theme().secondary_foreground
+        });
         div()
             .id(format!("notebook-row-{row_id}"))
+            .group(ROW_HOVER_GROUP)
             .h_flex()
-            .gap_1()
-            .h_8()
+            .gap(SIDEBAR_ICON_GAP)
+            .h(SIDEBAR_ROW_HEIGHT)
             .pl(indent)
-            .rounded(cx.theme().radius)
+            .pr(SIDEBAR_ICON_GAP)
+            .rounded(SMALL_RADIUS)
             .when(selected, |row| row.bg(cx.theme().sidebar_accent))
+            .hover(move |style| style.bg(hover))
             .border_t_1()
             .border_b_1()
             .border_color(gpui_kit::transparent_black())
@@ -401,6 +490,8 @@ impl Workspace {
                 Button::new(format!("collapse-{row_id}"))
                     .ghost()
                     .xsmall()
+                    .rounded(SMALL_RADIUS)
+                    .flex_shrink_0()
                     .icon(if collapsed {
                         IconName::ChevronRight
                     } else {
@@ -424,14 +515,18 @@ impl Workspace {
                     }))
                     .into_any_element()
             } else {
-                div().w_5().into_any_element()
+                div()
+                    .w(SIDEBAR_ACTION_WIDTH)
+                    .flex_shrink_0()
+                    .into_any_element()
             })
             .child(
                 Button::new(format!("notebook-{row_id}"))
-                    .ghost()
+                    .custom(notebook_button)
                     .small()
+                    .h_full()
+                    .rounded(SMALL_RADIUS)
                     .selected(selected)
-                    .when(selected, |button| button.bg(transparent_black()))
                     .min_w_0()
                     .flex_1()
                     .accessibility_label(notebook.name.clone())
@@ -440,7 +535,14 @@ impl Workspace {
                     } else {
                         cx.theme().muted_foreground
                     }))
-                    .child(div().flex_1().truncate().child(notebook.name.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(SIDEBAR_ROW_TEXT_SIZE)
+                            .child(notebook.name.clone()),
+                    )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.select_notebook(Some(open_id.clone()), window, cx)
                     })),
@@ -449,6 +551,11 @@ impl Workspace {
                 Button::new(format!("notebook-menu-{row_id}"))
                     .ghost()
                     .xsmall()
+                    .rounded(SMALL_RADIUS)
+                    .flex_shrink_0()
+                    .when(!touch, |button| button.opacity(0.0))
+                    .group_hover(ROW_HOVER_GROUP, |style| style.opacity(1.0))
+                    .focus(|style| style.opacity(1.0))
                     .icon(IconName::Ellipsis)
                     .accessibility_label(format!("Actions for {}", notebook.name))
                     .tooltip("Notebook actions")
@@ -546,13 +653,6 @@ impl Workspace {
             .and_then(|id| self.notebooks.iter().find(|n| &n.id == id))
             .map_or("All notes", |n| &n.name);
         let ring = cx.theme().ring;
-        // UniformList measures a single row. Reserve a chip line whenever the
-        // workspace has tagged notes so compact panes can keep the labels readable.
-        let row_height = rems(if self.tags.iter().any(|tag| tag.note_count > 0) {
-            6.
-        } else {
-            4.75
-        });
         div()
             .id("notes-pane")
             .v_flex()
@@ -619,7 +719,9 @@ impl Workspace {
                     .child(
                         Input::new(&self.search)
                             .aria_label("Search notes")
-                            .bg(cx.theme().background)
+                            .bg(theme::search_background(cx))
+                            .h(SEARCH_HEIGHT)
+                            .rounded(CARD_RADIUS)
                             .cleanable(true)
                             .prefix(
                                 Icon::new(IconName::Search)
@@ -681,25 +783,37 @@ impl Workspace {
             })
             .when(!self.notes.is_empty(), |pane| {
                 pane.child(
-                    uniform_list(
-                        "notes",
-                        self.notes.len(),
-                        cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                            this.notes[range]
-                                .iter()
-                                .map(|note| this.note_row(note, row_height, cx))
-                                .collect()
-                        }),
-                    )
-                    .track_scroll(&self.notes_scroll)
-                    .w_full()
-                    .flex_1()
-                    .min_h_0(),
+                    div()
+                        .v_flex()
+                        .relative()
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .child(
+                            list(
+                                self.notes_scroll.clone(),
+                                cx.processor(|this, index: usize, window, cx| {
+                                    this.note_row(&this.notes[index], window, cx)
+                                }),
+                            )
+                            .w_full()
+                            .pt(NOTE_CARD_GAP)
+                            .flex_1()
+                            .min_h_0(),
+                        )
+                        .vertical_scrollbar(&self.notes_scroll),
                 )
             })
     }
 
-    fn note_row(&self, note: &NoteSummary, row_height: Rems, cx: &Context<Self>) -> AnyElement {
+    fn note_row(
+        &self,
+        note: &NoteSummary,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const ROW_HOVER_GROUP: &str = "note-card";
+
         let id: SharedString = note.id.clone().into();
         let selected = self
             .note
@@ -738,97 +852,133 @@ impl Workspace {
             cx.theme().list_hover
         };
         let focus = self.notes_focus.clone();
+        let pin_focus = window
+            .use_keyed_state(format!("note-pin-focus-{id}"), cx, |_, cx| {
+                cx.focus_handle()
+            })
+            .read(cx)
+            .clone();
+        let delete_focus = window
+            .use_keyed_state(format!("note-delete-focus-{id}"), cx, |_, cx| {
+                cx.focus_handle()
+            })
+            .read(cx)
+            .clone();
+        let show_actions = pin_focus.is_focused(window)
+            || delete_focus.is_focused(window)
+            || window.last_input_was_touch();
+        let pin_label = if pinned { "Unpin note" } else { "Pin note" };
+        let pin_color = if pinned {
+            cx.theme().ring
+        } else {
+            cx.theme().muted_foreground
+        };
+        let actions = div()
+            .id("note-actions")
+            .h_flex()
+            .flex_shrink_0()
+            .opacity(if show_actions { 1.0 } else { 0.0 })
+            .group_hover(ROW_HOVER_GROUP, |style| style.opacity(1.0))
+            .child(
+                Button::new(format!("pin-note-{id}"))
+                    .ghost()
+                    .xsmall()
+                    .rounded(SMALL_RADIUS)
+                    .track_focus(&pin_focus)
+                    .selected(pinned)
+                    .bg(transparent_black())
+                    .icon(workspace_icon(WorkspaceIcon::Pin).text_color(pin_color))
+                    .accessibility_label(pin_label)
+                    .tooltip(pin_label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.mutate(|db| db.set_note_pinned(&pin, !pinned), window, cx);
+                    })),
+            )
+            .child(
+                Button::new(format!("delete-note-{id}"))
+                    .ghost()
+                    .xsmall()
+                    .rounded(SMALL_RADIUS)
+                    .track_focus(&delete_focus)
+                    .icon(
+                        workspace_icon(WorkspaceIcon::Trash)
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .accessibility_label("Delete note")
+                    .tooltip("Delete note")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.delete_note(delete.clone(), window, cx);
+                    })),
+            );
+        let tags = self
+            .tags
+            .iter()
+            .filter(|tag| note.tag_ids.contains(&tag.id))
+            .map(|tag| tag_chip(tag, cx).flex_shrink_0())
+            .collect::<Vec<_>>();
         div()
             .id(format!("note-row-{id}"))
-            .h(row_height)
-            .px_2()
-            .py_0p5()
+            .w_full()
+            .px(NOTE_CARD_MARGIN)
+            .pb(NOTE_CARD_GAP)
             .child(
                 div()
                     .id("note-row-content")
+                    .group(ROW_HOVER_GROUP)
+                    .relative()
                     .v_flex()
-                    .size_full()
-                    .pl_3()
-                    .pr_2()
-                    .py_2()
-                    .rounded(cx.theme().radius_lg)
-                    .border_1()
-                    .border_color(transparent_black())
-                    .when(selected, |row| {
-                        row.bg(cx.theme().list_active)
-                            .border_color(cx.theme().list_active_border)
-                    })
+                    .w_full()
+                    .min_w_0()
+                    .gap(NOTE_CARD_GAP)
+                    .px(NOTE_CARD_PADDING_X)
+                    .py(NOTE_CARD_PADDING_Y)
+                    .rounded(CARD_RADIUS)
+                    .when(selected, |row| row.bg(cx.theme().list_active))
                     .hover(move |row| row.bg(hover))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         window.focus(&focus, cx);
                         this.select_note(&open, window, cx);
                     }))
+                    .when(selected, |row| {
+                        row.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top(SMALL_RADIUS)
+                                .bottom(SMALL_RADIUS)
+                                .w(NOTE_SELECTION_WIDTH)
+                                .rounded_full()
+                                .bg(cx.theme().ring),
+                        )
+                    })
                     .child(
                         div()
                             .h_flex()
-                            .gap_1()
+                            .gap(NOTE_CARD_GAP)
                             .child(status_dot(status, cx))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_sm()
-                                    .line_height(rems(1.125))
+                                    .text_size(NOTE_TITLE_SIZE)
+                                    .line_height(NOTE_TITLE_LINE_HEIGHT)
+                                    .text_color(cx.theme().foreground)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(title.to_owned()),
                             )
-                            .child(
-                                Button::new(format!("pin-note-{id}"))
-                                    .ghost()
-                                    .xsmall()
-                                    .selected(pinned)
-                                    .bg(transparent_black())
-                                    .icon(workspace_icon(WorkspaceIcon::Pin).text_color(
-                                        if pinned {
-                                            cx.theme().ring
-                                        } else {
-                                            cx.theme().muted_foreground
-                                        },
-                                    ))
-                                    .accessibility_label(if pinned {
-                                        "Unpin note"
-                                    } else {
-                                        "Pin note"
-                                    })
-                                    .tooltip(if pinned { "Unpin note" } else { "Pin note" })
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.mutate(
-                                            |db| db.set_note_pinned(&pin, !pinned),
-                                            window,
-                                            cx,
-                                        );
-                                    })),
-                            )
-                            .child(
-                                Button::new(format!("delete-note-{id}"))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(
-                                        workspace_icon(WorkspaceIcon::Trash)
-                                            .text_color(cx.theme().muted_foreground),
-                                    )
-                                    .accessibility_label("Delete note")
-                                    .tooltip("Delete note")
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.delete_note(delete.clone(), window, cx);
-                                    })),
-                            ),
+                            .child(actions),
                     )
                     .child(
                         div()
                             .flex_shrink_0()
-                            .truncate()
-                            .text_size(rems(0.8125))
-                            .line_height(rems(1.0625))
+                            .line_clamp(2)
+                            .text_size(NOTE_SUMMARY_SIZE)
+                            .line_height(NOTE_SUMMARY_LINE_HEIGHT)
+                            .font_weight(FontWeight::NORMAL)
                             .text_color(cx.theme().secondary_foreground)
                             .child(if snippet.is_empty() {
                                 "No content".into()
@@ -836,39 +986,32 @@ impl Workspace {
                                 snippet
                             }),
                     )
-                    .child(
-                        div()
-                            .h_flex()
-                            .gap_1()
-                            .overflow_hidden()
-                            .text_xs()
-                            .line_height(rems(0.9375))
-                            .text_color(cx.theme().muted_foreground)
-                            .when_some(updated, |row, updated| {
-                                row.child(div().flex_shrink_0().child(updated))
-                            })
-                            .when_some(notebook, |row, notebook| {
-                                row.child(
-                                    div()
-                                        .h_flex()
-                                        .min_w_0()
-                                        .gap_1()
-                                        .px_1()
-                                        .rounded_sm()
-                                        .bg(cx.theme().accent)
-                                        .child(workspace_icon(WorkspaceIcon::Book).xsmall())
-                                        .child(div().truncate().child(notebook.name.clone())),
-                                )
-                            }),
-                    )
-                    .when(!note.tag_ids.is_empty(), |row| {
+                    .when(updated.is_some() || notebook.is_some(), |card| {
+                        card.child(
+                            div()
+                                .h_flex()
+                                .gap(NOTE_CARD_GAP)
+                                .overflow_hidden()
+                                .text_size(METADATA_SIZE)
+                                .line_height(METADATA_LINE_HEIGHT)
+                                .text_color(cx.theme().muted_foreground)
+                                .when_some(updated, |row, updated| {
+                                    row.child(div().flex_shrink_0().child(updated))
+                                })
+                                .when_some(notebook, |row, notebook| {
+                                    row.child(
+                                        div().min_w_0().truncate().child(notebook.name.clone()),
+                                    )
+                                }),
+                        )
+                    })
+                    .when(!tags.is_empty(), |row| {
                         row.child(
-                            div().h_flex().gap_1().mt_1().overflow_hidden().children(
-                                self.tags
-                                    .iter()
-                                    .filter(|tag| note.tag_ids.contains(&tag.id))
-                                    .map(|tag| tag_chip(tag, cx).flex_shrink_0()),
-                            ),
+                            div()
+                                .h_flex()
+                                .gap(NOTE_CARD_GAP)
+                                .overflow_hidden()
+                                .children(tags),
                         )
                     }),
             )
@@ -889,17 +1032,23 @@ impl Workspace {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .p_4()
-                .gap_3()
+                .p(EMPTY_STATE_PADDING)
+                .gap(EMPTY_STATE_GAP)
                 .text_color(cx.theme().muted_foreground)
-                .child(Icon::new(IconName::FileText).size_10())
-                .child(div().text_sm().text_center().child(if missing_notebooks {
-                    "Create your first notebook"
-                } else if can_create_note {
-                    "Start a note"
-                } else {
-                    "Select a note"
-                }))
+                .child(
+                    Icon::new(IconName::FileText)
+                        .size(EMPTY_STATE_ICON_SIZE)
+                        .text_color(cx.theme().foreground.alpha(EMPTY_STATE_ICON_OPACITY)),
+                )
+                .child(div().text_size(EMPTY_STATE_LABEL_SIZE).text_center().child(
+                    if missing_notebooks {
+                        "Create your first notebook"
+                    } else if can_create_note {
+                        "Start a note"
+                    } else {
+                        "Select a note"
+                    },
+                ))
                 .when(missing_notebooks || can_create_note, |pane| {
                     let label = if missing_notebooks {
                         "New notebook…"
@@ -1241,20 +1390,18 @@ fn workspace_icon(icon: WorkspaceIcon) -> Icon {
 fn section_heading(label: &'static str, cx: &App) -> Div {
     div()
         .flex_1()
-        .text_xs()
+        .text_size(METADATA_SIZE)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(cx.theme().muted_foreground)
         .child(label)
 }
 
-fn filter_section(cx: &App) -> Div {
+fn filter_section() -> Div {
     div()
         .v_flex()
         .flex_shrink_0()
-        .mt_2()
-        .pt_2()
-        .border_t_1()
-        .border_color(cx.theme().sidebar_border)
+        .mt(SIDEBAR_SECTION_GAP)
+        .gap(SIDEBAR_ROW_GAP)
 }
 
 fn filter_row(
@@ -1268,6 +1415,8 @@ fn filter_row(
     Button::new(id)
         .ghost()
         .small()
+        .h(SIDEBAR_ROW_HEIGHT)
+        .rounded(SMALL_RADIUS)
         .w_full()
         .selected(selected)
         .text_color(cx.theme().secondary_foreground)
@@ -1280,13 +1429,23 @@ fn filter_row(
                 .h_flex()
                 .flex_1()
                 .min_w_0()
-                .gap_2()
-                .child(div().h_flex().justify_center().w_4().child(marker))
+                .gap(SIDEBAR_INSET)
+                .text_size(SIDEBAR_ROW_TEXT_SIZE)
+                .child(
+                    div()
+                        .h_flex()
+                        .justify_center()
+                        .w_4()
+                        .flex_shrink_0()
+                        .child(marker),
+                )
                 .child(div().flex_1().min_w_0().truncate().child(name.to_owned()))
                 .when_some(count, |row, count| {
                     row.child(
                         div()
-                            .text_xs()
+                            .flex_shrink_0()
+                            .text_right()
+                            .text_size(SIDEBAR_COUNT_SIZE)
                             .text_color(cx.theme().muted_foreground)
                             .child(count.to_string()),
                     )
@@ -1295,9 +1454,9 @@ fn filter_row(
 }
 
 fn status_dot(status: Option<&Status>, cx: &App) -> Div {
-    let color = status.and_then(|status| super::theme::metadata_color(&status.color));
+    let color = status.and_then(|status| theme::status_color(&status.color, cx));
     div()
-        .size_2()
+        .size(STATUS_DOT_SIZE)
         .flex_shrink_0()
         .rounded_full()
         .border_1()
@@ -1306,19 +1465,19 @@ fn status_dot(status: Option<&Status>, cx: &App) -> Div {
 }
 
 fn tag_chip(tag: &Tag, cx: &App) -> Div {
-    let color = super::theme::metadata_color(&tag.color).unwrap_or(cx.theme().muted_foreground);
+    let color = theme::tag_color(&tag.color, cx);
     div()
+        .h_flex()
+        .h(TAG_HEIGHT)
         .min_w_0()
-        .max_w(rems(9.))
+        .max_w(TAG_MAX_WIDTH)
         .rounded_full()
-        .border_1()
-        .border_color(color.opacity(0.55))
-        .bg(color.opacity(0.16))
-        .px_1p5()
-        .text_xs()
-        .line_height(rems(0.9375))
-        .text_color(cx.theme().foreground)
-        .child(div().truncate().child(tag.name.clone()))
+        .bg(color.opacity(TAG_FILL_OPACITY))
+        .px(TAG_PADDING)
+        .text_size(METADATA_SIZE)
+        .line_height(METADATA_LINE_HEIGHT)
+        .text_color(color)
+        .child(div().min_w_0().truncate().child(tag.name.clone()))
 }
 
 fn notebook_move_menu(

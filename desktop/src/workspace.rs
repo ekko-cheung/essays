@@ -89,7 +89,7 @@ pub struct Workspace {
     search_task: Option<Task<()>>,
     workspace_focus: FocusHandle,
     notes_focus: FocusHandle,
-    notes_scroll: UniformListScrollHandle,
+    notes_scroll: ListState,
     title: Entity<InputState>,
     editor: Entity<EditorState>,
     live_editor: Entity<TextareaState>,
@@ -176,7 +176,7 @@ impl Workspace {
             search_task: None,
             workspace_focus: cx.focus_handle(),
             notes_focus: cx.focus_handle(),
-            notes_scroll: UniformListScrollHandle::new(),
+            notes_scroll: ListState::new(0, ListAlignment::Top, theme::NOTE_LIST_OVERDRAW),
             title,
             editor,
             live_editor,
@@ -259,7 +259,18 @@ impl Workspace {
 
     fn set_notes(&mut self, result: Result<Vec<NoteSummary>>, cx: &mut Context<Self>) {
         match result {
-            Ok(notes) => self.notes = notes,
+            Ok(notes) => {
+                if self.notes.len() != notes.len() {
+                    let top = self.notes_scroll.logical_scroll_top();
+                    self.notes_scroll.reset(notes.len());
+                    self.notes_scroll.scroll_to(ListOffset {
+                        item_ix: top.item_ix.min(notes.len()),
+                        ..top
+                    });
+                }
+                self.notes_scroll.remeasure_items(0..notes.len());
+                self.notes = notes;
+            }
             Err(error) => self.report(error, cx),
         }
         cx.notify();
@@ -414,7 +425,10 @@ impl Workspace {
         };
         if let Some(id) = self.notes.get(index).map(|note| note.id.clone()) {
             self.select_note(&id, window, cx);
-            self.notes_scroll.scroll_to_item(index, ScrollStrategy::Top);
+            self.notes_scroll.scroll_to(ListOffset {
+                item_ix: index,
+                ..ListOffset::default()
+            });
         }
     }
 
@@ -624,7 +638,7 @@ impl Global for UpdateSession {}
 use theme::apply_appearance;
 
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = self.service.settings();
         let service = self.service.clone();
         div()
@@ -635,6 +649,9 @@ impl Render for Workspace {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .when(cfg!(target_os = "windows"), |root| {
+                root.font(theme::ui_font(cx))
+            })
             .on_action(cx.listener(|this, _: &NewNote, window, cx| this.new_note(window, cx)))
             .on_action(cx.listener(|this, _: &FindNotes, window, cx| {
                 this.search.update(cx, |input, cx| {
@@ -682,7 +699,7 @@ impl Render for Workspace {
                             resizable_panel()
                                 .size(px(settings.sidebar_width.unwrap_or(218.)))
                                 .size_range(px(150.)..px(420.))
-                                .child(self.sidebar(settings.sync.enabled, cx)),
+                                .child(self.sidebar(settings.sync.enabled, window, cx)),
                         )
                         .child(
                             resizable_panel()

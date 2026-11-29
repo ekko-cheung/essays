@@ -94,7 +94,11 @@ impl LivePreview {
         let colors = [
             theme.link,
             super::theme::markdown_code_background(cx),
-            theme.muted_foreground,
+            if theme.is_dark() {
+                theme.secondary_foreground
+            } else {
+                theme.muted_foreground
+            },
         ];
         if editing_changed || code_theme_changed || self.colors != Some(colors) {
             self.colors = Some(colors);

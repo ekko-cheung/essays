@@ -69,12 +69,15 @@ impl Service {
     }
 
     pub fn sync_status(&self) -> Result<(i64, Option<i64>)> {
-        self.db(|db| {
-            Ok((
-                db.dirty_count()?,
-                db.sync_state("last_sync_at")?.and_then(|v| v.parse().ok()),
-            ))
-        })
+        self.db(|db| Ok((db.dirty_count()?, Self::read_last_sync_at(db)?)))
+    }
+
+    pub fn last_sync_at(&self) -> Result<Option<i64>> {
+        self.db(Self::read_last_sync_at)
+    }
+
+    fn read_last_sync_at(db: &Db) -> essays_core::Result<Option<i64>> {
+        Ok(db.sync_state("last_sync_at")?.and_then(|v| v.parse().ok()))
     }
 }
 
@@ -106,6 +109,7 @@ mod tests {
         let pending = app.sync_status().unwrap();
         assert!(pending.0 > 0);
         assert_eq!(pending.1, Some(123456));
+        assert_eq!(app.last_sync_at().unwrap(), pending.1);
         assert_eq!(app.settings().close_action, CloseAction::MinimizeToTray);
         assert_eq!(app.settings().view, View::Split);
         app.save_settings(|settings| settings.view = View::Preview)
