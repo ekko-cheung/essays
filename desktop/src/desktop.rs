@@ -322,7 +322,7 @@ pub fn refresh_tray(cx: &mut App) -> Result<()> {
     let quit = MenuItem::with_id("essays-tray-quit", "Quit Essays", true, None);
     menu.append_items(&[&open, &quit])
         .map_err(|e| e.to_string())?;
-    let image = image::load_from_memory(include_bytes!("../assets/32x32.png"))
+    let image = image::load_from_memory(include_bytes!("../assets/essays-tray.png"))
         .map_err(|e| e.to_string())?
         .into_rgba8();
     let (width, height) = image.dimensions();

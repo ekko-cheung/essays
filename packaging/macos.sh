@@ -13,7 +13,7 @@ trap 'rm -rf -- "$staging"' EXIT
 bundle="$staging/Essays.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" dist
 install -m 755 "target/$target/release/essays" "$bundle/Contents/MacOS/essays"
-cp desktop/assets/icon.icns "$bundle/Contents/Resources/icon.icns"
+cp desktop/assets/essays.icns "$bundle/Contents/Resources/icon.icns"
 cat > "$bundle/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

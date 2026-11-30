@@ -1,9 +1,9 @@
 fn main() {
     #[cfg(windows)]
     {
-        println!("cargo:rerun-if-changed=assets/icon.ico");
+        println!("cargo:rerun-if-changed=assets/essays.ico");
         winresource::WindowsResource::new()
-            .set_icon("assets/icon.ico")
+            .set_icon("assets/essays.ico")
             .compile()
             .expect("embed Essays Windows icon");
     }
