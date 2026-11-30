@@ -398,25 +398,45 @@ impl Workspace {
     }
 
     pub(super) fn update_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(version) = self.update.clone() else {
+        let Some(update) = self.update.clone() else {
             return;
         };
-        let url = format!("{}/tag/v{version}", updates::RELEASES_URL);
+        let owner = cx.entity().downgrade();
         let service = self.service.clone();
         window.open_alert_dialog(cx, move |dialog, _, _| {
-            let url = url.clone();
+            let owner = owner.clone();
             let service = service.clone();
+            let update = update.clone();
+            let version = update.version();
             let version_string = version.to_string();
+            let url = update.release_url();
+            let (description, action) = if update.can_install() {
+                (
+                    "Essays will download the update, save your open note, and restart.",
+                    "Install and restart",
+                )
+            } else {
+                (
+                    "Download the installer for your system from GitHub Releases.",
+                    "Open download page",
+                )
+            };
             dialog
                 .title(format!("Essays {version} is available"))
-                .description("Download the installer for your system from GitHub Releases.")
+                .description(description)
                 .button_props(
                     DialogButtonProps::default()
-                        .ok_text("Open download page")
+                        .ok_text(action)
                         .cancel_text("Later"),
                 )
-                .on_ok(move |_, _, cx| {
-                    cx.open_url(&url);
+                .on_ok(move |_, window, cx| {
+                    if update.can_install() {
+                        let _ = owner.update(cx, |view, cx| {
+                            view.install_update(update.clone(), window, cx)
+                        });
+                    } else {
+                        cx.open_url(&url);
+                    }
                     true
                 })
                 .on_cancel(move |_, window, cx| {
@@ -575,6 +595,7 @@ fn color_strip(color: &str) -> Option<Rgba> {
 
 struct SettingsForm {
     owner: WeakEntity<Workspace>,
+    _workspace_subscription: Option<Subscription>,
     service: Arc<Service>,
     runtime: Handle,
     draft: Settings,
@@ -642,8 +663,12 @@ impl SettingsForm {
         let interval = cx.new(|cx| {
             InputState::new(window, cx).default_value(draft.sync.interval_minutes.to_string())
         });
+        let workspace_subscription = owner
+            .upgrade()
+            .map(|workspace| cx.observe(&workspace, |_, _, cx| cx.notify()));
         Self {
             owner,
+            _workspace_subscription: workspace_subscription,
             service,
             runtime,
             draft,
@@ -763,9 +788,9 @@ impl Render for SettingsForm {
         let appearance = self.draft.appearance;
         let close = self.draft.close_action;
         let sync_active = self.draft.sync.enabled;
-        let (checking, syncing) = self.owner.upgrade().map_or((false, false), |view| {
+        let (update_task, syncing) = self.owner.upgrade().map_or((None, false), |view| {
             let view = view.read(cx);
-            (view.checking_updates, view.syncing)
+            (view.update_task, view.syncing)
         });
         let sync_status = self.service.sync_status().map_or_else(
             |error| format!("Couldn’t read sync status. {error}"),
@@ -1017,8 +1042,12 @@ impl Render for SettingsForm {
                                 Button::new("check-update")
                                     .outline()
                                     .small()
-                                    .label("Check for updates")
-                                    .disabled(checking)
+                                    .label(match update_task {
+                                        Some(UpdateTask::Checking) => "Checking for updates…",
+                                        Some(UpdateTask::Preparing) => "Preparing update…",
+                                        None => "Check for updates",
+                                    })
+                                    .disabled(update_task.is_some())
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         let _ = this.owner.update(cx, |view, cx| {
                                             view.check_updates(true, window, cx)

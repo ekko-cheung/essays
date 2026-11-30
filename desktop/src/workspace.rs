@@ -99,8 +99,8 @@ pub struct Workspace {
     save_failed: bool,
     panels: Entity<ResizableState>,
     syncing: bool,
-    checking_updates: bool,
-    update: Option<semver::Version>,
+    update_task: Option<UpdateTask>,
+    update: Option<updates::Update>,
     message: Option<(bool, SharedString)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -186,7 +186,7 @@ impl Workspace {
             save_failed: false,
             panels: cx.new(|_| ResizableState::default()),
             syncing: false,
-            checking_updates: false,
+            update_task: None,
             update: None,
             message: None,
             _subscriptions: subscriptions,
@@ -586,14 +586,14 @@ impl Workspace {
     }
 
     fn check_updates(&mut self, manual: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.checking_updates {
+        if self.update_task.is_some() {
             return;
         }
         let settings = self.service.settings();
         if !manual && !settings.auto_check_updates {
             return;
         }
-        self.checking_updates = true;
+        self.update_task = Some(UpdateTask::Checking);
         cx.notify();
         let check = self.runtime.spawn(updates::check());
         cx.spawn_in(window, async move |view, cx| {
@@ -602,12 +602,12 @@ impl Workspace {
                 .map_err(|e| e.to_string())
                 .and_then(|result| result);
             let _ = view.update_in(cx, |view, window, cx| {
-                view.checking_updates = false;
+                view.update_task = None;
                 match result {
-                    Ok(Some(version)) => {
+                    Ok(Some(update)) => {
                         let was_dismissed = view.service.settings().dismissed_version.as_deref()
-                            == Some(&version.to_string());
-                        view.update = Some(version);
+                            == Some(&update.version().to_string());
+                        view.update = Some(update);
                         if manual || !was_dismissed {
                             view.update_dialog(window, cx);
                         }
@@ -628,6 +628,64 @@ impl Workspace {
         })
         .detach();
     }
+
+    fn install_update(
+        &mut self,
+        update: updates::Update,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.update_task.is_some() {
+            return;
+        }
+        self.update_task = Some(UpdateTask::Preparing);
+        window.push_notification(
+            Notification::info(format!("Preparing Essays {}…", update.version()))
+                .id::<updates::Update>()
+                .autohide(false),
+            cx,
+        );
+        cx.notify();
+        let release_url = update.release_url();
+        let prepare = self.runtime.spawn(update.prepare());
+        cx.spawn_in(window, async move |view, cx| {
+            let result = prepare
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.update_task = None;
+                window.remove_notification::<updates::Update>(cx);
+                let result = result.and_then(|prepared| {
+                    if !view.flush(cx) {
+                        return Err("Save the open note and try again.".into());
+                    }
+                    prepared.launch()
+                });
+                match result {
+                    Ok(()) => cx.quit(),
+                    Err(error) => window.push_notification(
+                        Notification::error(format!("Couldn’t install the update. {error}"))
+                            .action(move |_, _, _| {
+                                let url = release_url.clone();
+                                Button::new("download-update")
+                                    .label("Open download page")
+                                    .on_click(move |_, _, cx| cx.open_url(&url))
+                            }),
+                        cx,
+                    ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+#[derive(Clone, Copy)]
+enum UpdateTask {
+    Checking,
+    Preparing,
 }
 
 pub(crate) struct UpdateSession {

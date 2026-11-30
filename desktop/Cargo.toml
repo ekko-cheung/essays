@@ -1,6 +1,6 @@
 [package]
 name = "essays"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2024"
 
 [dependencies]
@@ -10,6 +10,7 @@ essays-core = { path = "../core" }
 gpui-kit = { version = "=0.11.0", default-features = false, features = ["component", "assets", "tree-sitter-languages", "tree-sitter-markdown-inline"] }
 markdown = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+ring = "0.17"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -22,7 +23,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 tray-icon = "0.24"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
