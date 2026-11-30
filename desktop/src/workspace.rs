@@ -1,4 +1,5 @@
 mod dialogs;
+mod icons;
 mod live_preview;
 mod markdown_edit;
 mod panes;

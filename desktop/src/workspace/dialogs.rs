@@ -3,8 +3,9 @@ use crate::{
     cloud, desktop,
     settings::{CloseAction, MarkdownTypography, Settings, SettingsInput},
 };
+use gpui_kit::assets::IconName as WorkspaceIcon;
 use gpui_kit::component::{
-    Disableable, IndexPath, Selectable, Sizable, WindowExt,
+    Disableable, Icon, IndexPath, Selectable, Sizable, WindowExt,
     checkbox::Checkbox,
     color_picker::{ColorPicker, ColorPickerState},
     dialog::{Confirm, DialogButtonProps},
@@ -18,6 +19,15 @@ use gpui_kit::component::{
 pub(super) enum Metadata {
     Status,
     Tag,
+}
+
+#[derive(Clone)]
+pub(super) struct MetadataItem {
+    id: String,
+    name: String,
+    color: String,
+    icon: Option<String>,
+    note_count: i64,
 }
 
 impl Metadata {
@@ -38,14 +48,15 @@ impl Metadata {
         self,
         db: &essays_core::Db,
         item: Option<&str>,
-        name: &str,
-        color: &str,
+        values: NameFormValues<'_>,
         note: Option<&str>,
     ) -> essays_core::Result<()> {
+        let NameFormValues { name, color, icon } = values;
+        let color = color.unwrap_or(essays_core::tag::DEFAULT_TAG_COLOR);
         match (self, item) {
-            (Self::Status, Some(id)) => db.update_status(id, name, color),
+            (Self::Status, Some(id)) => db.update_status_with_icon(id, name, color, icon),
             (Self::Tag, Some(id)) => db.update_tag(id, name, color),
-            (Self::Status, None) => db.create_status(name, color).map(drop),
+            (Self::Status, None) => db.create_status_with_icon(name, color, icon).map(drop),
             (Self::Tag, None) => match note {
                 Some(note) => db.create_tag_for_note(note, name, color).map(drop),
                 None => db.create_tag(name, color).map(drop),
@@ -63,29 +74,37 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let heading = if notebook.is_some() {
-            "Rename notebook"
+            "Edit notebook"
         } else if parent.is_some() {
             "New sub-notebook"
         } else {
             "New notebook"
         };
-        let name = notebook.as_ref().map_or(String::new(), |n| n.name.clone());
+        let name = notebook.as_ref().map_or("", |n| n.name.as_str());
+        let icon = notebook.as_ref().and_then(|n| n.icon.as_deref());
         let owner = cx.entity().downgrade();
+        let edit_id = notebook.as_ref().map(|n| n.id.clone());
         open_name_form(
             heading.into(),
-            &name,
+            name,
             None,
+            Some((WorkspaceIcon::Book, icon)),
             window,
             cx,
-            move |name, _, window, cx| {
+            move |values, window, cx| {
                 owner
                     .update(cx, |view, cx| {
                         let result = view.service.db(|db| {
-                            if let Some(notebook) = &notebook {
-                                db.rename_notebook(&notebook.id, name)?;
+                            if let Some(id) = &edit_id {
+                                db.update_notebook_with_icon(id, values.name, values.icon)?;
                                 Ok(None)
                             } else {
-                                db.create_notebook(parent.as_deref(), name).map(Some)
+                                db.create_notebook_with_icon(
+                                    parent.as_deref(),
+                                    values.name,
+                                    values.icon,
+                                )
+                                .map(Some)
                             }
                         })?;
                         if let Some(new) = result {
@@ -174,12 +193,24 @@ impl Workspace {
                 Metadata::Status => view
                     .statuses
                     .iter()
-                    .map(|s| (s.id.clone(), s.name.clone(), s.color.clone(), s.note_count))
+                    .map(|s| MetadataItem {
+                        id: s.id.clone(),
+                        name: s.name.clone(),
+                        color: s.color.clone(),
+                        icon: s.icon.clone(),
+                        note_count: s.note_count,
+                    })
                     .collect(),
                 Metadata::Tag => view
                     .tags
                     .iter()
-                    .map(|t| (t.id.clone(), t.name.clone(), t.color.clone(), t.note_count))
+                    .map(|t| MetadataItem {
+                        id: t.id.clone(),
+                        name: t.name.clone(),
+                        color: t.color.clone(),
+                        icon: None,
+                        note_count: t.note_count,
+                    })
                     .collect(),
             };
             let create = owner.clone();
@@ -201,26 +232,39 @@ impl Workspace {
                                     .child(format!("No {} yet", kind.plural().to_lowercase())),
                             )
                         })
-                        .children(items.into_iter().map(|(id, name, color, count)| {
+                        .children(items.into_iter().map(|item| {
                             let edit = owner.clone();
                             let delete = owner.clone();
-                            let edit_item = (id.clone(), name.clone(), color.clone());
-                            let removal = (id.clone(), name.clone());
-                            let key: SharedString = id.into();
+                            let removal = (item.id.clone(), item.name.clone());
+                            let key: SharedString = item.id.clone().into();
+                            let marker = match kind {
+                                Metadata::Status => {
+                                    Icon::new(icons::status_icon(&item.id, item.icon.as_deref()))
+                                        .small()
+                                        .text_color(
+                                            theme::status_color(&item.color, cx)
+                                                .unwrap_or(cx.theme().muted_foreground),
+                                        )
+                                        .into_any_element()
+                                }
+                                Metadata::Tag => div()
+                                    .size_2()
+                                    .rounded_full()
+                                    .when_some(color_strip(&item.color), |dot, color| dot.bg(color))
+                                    .into_any_element(),
+                            };
                             div()
                                 .h_flex()
                                 .gap_2()
                                 .px_2()
                                 .py_1()
-                                .when_some(color_strip(&color), |row, color| {
-                                    row.child(div().size_2().rounded_full().bg(color))
-                                })
-                                .child(div().flex_1().truncate().child(name))
+                                .child(marker)
+                                .child(div().flex_1().truncate().child(item.name.clone()))
                                 .child(
                                     div()
                                         .text_sm()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child(format!("{count}")),
+                                        .child(item.note_count.to_string()),
                                 )
                                 .child(
                                     Button::new(format!("edit-meta-{key}"))
@@ -231,7 +275,7 @@ impl Workspace {
                                             let _ = edit.update(cx, |view, cx| {
                                                 view.metadata_dialog(
                                                     kind,
-                                                    Some(edit_item.clone()),
+                                                    Some(item.clone()),
                                                     None,
                                                     window,
                                                     cx,
@@ -272,7 +316,7 @@ impl Workspace {
     pub(super) fn metadata_dialog(
         &mut self,
         kind: Metadata,
-        item: Option<(String, String, String)>,
+        item: Option<MetadataItem>,
         note: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -282,30 +326,33 @@ impl Workspace {
             if item.is_some() { "Edit" } else { "New" },
             kind.singular()
         );
-        let name = item.as_ref().map_or("", |(_, name, _)| name).to_owned();
+        let name = item.as_ref().map_or("", |item| item.name.as_str());
         let color = item
             .as_ref()
-            .map_or(essays_core::tag::DEFAULT_TAG_COLOR, |(_, _, color)| color)
-            .to_owned();
+            .map_or(essays_core::tag::DEFAULT_TAG_COLOR, |item| {
+                item.color.as_str()
+            });
+        let icon = matches!(kind, Metadata::Status).then(|| {
+            let id = item.as_ref().map_or("", |item| item.id.as_str());
+            (
+                icons::default_status_icon(id),
+                item.as_ref().and_then(|item| item.icon.as_deref()),
+            )
+        });
         let owner = cx.entity().downgrade();
+        let edit_id = item.as_ref().map(|item| item.id.clone());
         open_name_form(
             heading,
-            &name,
-            Some((kind, &color)),
+            name,
+            Some((kind, color)),
+            icon,
             window,
             cx,
-            move |name, color, window, cx| {
+            move |values, window, cx| {
                 owner
                     .update(cx, |view, cx| {
-                        view.service.db(|db| {
-                            kind.save(
-                                db,
-                                item.as_ref().map(|(id, _, _)| id.as_str()),
-                                name,
-                                color.unwrap_or(essays_core::tag::DEFAULT_TAG_COLOR),
-                                note.as_deref(),
-                            )
-                        })?;
+                        view.service
+                            .db(|db| kind.save(db, edit_id.as_deref(), values, note.as_deref()))?;
                         view.refresh(window, cx);
                         Ok(())
                     })
@@ -471,13 +518,20 @@ impl ColorField {
     }
 }
 
+struct NameFormValues<'a> {
+    name: &'a str,
+    color: Option<&'a str>,
+    icon: Option<&'a str>,
+}
+
 fn open_name_form(
     heading: String,
     name: &str,
     color: Option<(Metadata, &str)>,
+    icon: Option<(WorkspaceIcon, Option<&str>)>,
     window: &mut Window,
     cx: &mut App,
-    submit: impl Fn(&str, Option<&str>, &mut Window, &mut App) -> Result<()> + 'static,
+    submit: impl Fn(NameFormValues<'_>, &mut Window, &mut App) -> Result<()> + 'static,
 ) {
     let name = cx.new(|cx| InputState::new(window, cx).default_value(name));
     let color = color.map(|(kind, value)| match kind {
@@ -491,12 +545,14 @@ fn open_name_form(
             ColorField::Tag(cx.new(|cx| ColorPickerState::new(window, cx).default_value(value)))
         }
     });
+    let icon = icon.map(|(fallback, current)| icons::picker(fallback, current, window, cx));
     let submit = std::rc::Rc::new(submit);
     let focus = name.clone();
     let save_focus = cx.focus_handle().tab_stop(true);
     window.open_dialog(cx, move |dialog, _, _| {
         let name_state = name.clone();
         let color_state = color.clone();
+        let icon_state = icon.clone();
         let submit = submit.clone();
         let save_action = save_focus.clone();
         let form = Form::new().child(Field::new().label("Name").child(Input::new(&name)));
@@ -511,13 +567,28 @@ fn open_name_form(
             ),
             None => form,
         };
+        let form = form.when_some(icon.as_ref(), |form, state| {
+            form.child(
+                Field::new()
+                    .label("Icon")
+                    .child(Select::new(state).accessibility_label("Icon")),
+            )
+        });
         dialog
             .title(heading.clone())
             .overlay_closable(false)
             .on_ok(move |_, window, cx| {
                 let name = name_state.read(cx).value();
                 let color = color_state.as_ref().and_then(|field| field.value(cx));
-                match submit(&name, color.as_deref(), window, cx) {
+                let icon = icon_state
+                    .as_ref()
+                    .and_then(|state| state.read(cx).selected_value().cloned().flatten());
+                let values = NameFormValues {
+                    name: &name,
+                    color: color.as_deref(),
+                    icon: icon.as_deref(),
+                };
+                match submit(values, window, cx) {
                     Ok(()) => true,
                     Err(error) => {
                         window.push_notification(Notification::error(error), cx);

@@ -47,7 +47,6 @@ pub(super) const NOTE_SUMMARY_SIZE: Pixels = px(13.);
 pub(super) const NOTE_SUMMARY_LINE_HEIGHT: Pixels = px(17.);
 pub(super) const METADATA_SIZE: Pixels = px(11.);
 pub(super) const METADATA_LINE_HEIGHT: Pixels = px(15.);
-pub(super) const STATUS_DOT_SIZE: Pixels = px(7.);
 pub(super) const TAG_HEIGHT: Pixels = px(20.);
 pub(super) const TAG_PADDING: Pixels = px(6.);
 pub(super) const TAG_MAX_WIDTH: Pixels = px(120.);

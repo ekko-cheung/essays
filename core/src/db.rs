@@ -18,6 +18,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0002_drop_fts.sql"),
     include_str!("../migrations/0003_sync.sql"),
     include_str!("../migrations/0004_note_pinned.sql"),
+    include_str!("../migrations/0005_metadata_icons.sql"),
 ];
 
 pub struct Db {
@@ -83,6 +84,12 @@ mod tests {
         let note = db.get_note("n").unwrap();
         assert_eq!(note.title, "kept");
         assert!(!note.pinned);
+        assert!(db.list_notebooks().unwrap()[0].icon.is_none());
+        assert!(db
+            .list_statuses()
+            .unwrap()
+            .iter()
+            .all(|status| status.icon.is_none()));
         let fts: i64 = db
             .conn
             .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'note_fts%'", [], |r| r.get(0))

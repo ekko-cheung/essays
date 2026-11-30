@@ -5,8 +5,7 @@ use super::theme::{
     NOTE_SELECTION_WIDTH, NOTE_SUMMARY_LINE_HEIGHT, NOTE_SUMMARY_SIZE, NOTE_TITLE_LINE_HEIGHT,
     NOTE_TITLE_SIZE, SEARCH_HEIGHT, SIDEBAR_ACTION_WIDTH, SIDEBAR_COUNT_SIZE, SIDEBAR_ICON_GAP,
     SIDEBAR_INSET, SIDEBAR_ROW_GAP, SIDEBAR_ROW_HEIGHT, SIDEBAR_ROW_TEXT_SIZE, SIDEBAR_SECTION_GAP,
-    SIDEBAR_TREE_INDENT, SMALL_RADIUS, STATUS_DOT_SIZE, TAG_FILL_OPACITY, TAG_HEIGHT,
-    TAG_MAX_WIDTH, TAG_PADDING,
+    SIDEBAR_TREE_INDENT, SMALL_RADIUS, TAG_FILL_OPACITY, TAG_HEIGHT, TAG_MAX_WIDTH, TAG_PADDING,
 };
 use super::*;
 use chrono::{DateTime, Local, Utc};
@@ -256,7 +255,7 @@ impl Workspace {
             filter_row(
                 format!("filter-status-{id}"),
                 &status.name,
-                status_dot(Some(status), cx),
+                status_marker(Some(status), cx),
                 Some(status.note_count),
                 self.query.status_ids.contains(&id),
                 cx,
@@ -322,7 +321,7 @@ impl Workspace {
                         filter_row(
                             "filter-no-status".into(),
                             "No status",
-                            status_dot(None, cx),
+                            status_marker(None, cx),
                             None,
                             self.query.no_status,
                             cx,
@@ -530,11 +529,13 @@ impl Workspace {
                     .min_w_0()
                     .flex_1()
                     .accessibility_label(notebook.name.clone())
-                    .icon(workspace_icon(WorkspaceIcon::Book).text_color(if selected {
-                        cx.theme().ring
-                    } else {
-                        cx.theme().muted_foreground
-                    }))
+                    .icon(
+                        workspace_icon(icons::notebook_icon(&notebook)).text_color(if selected {
+                            cx.theme().ring
+                        } else {
+                            cx.theme().muted_foreground
+                        }),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -561,7 +562,7 @@ impl Workspace {
                     .tooltip("Notebook actions")
                     .dropdown_menu(move |menu, window, cx| {
                         let create = entity.clone();
-                        let rename = entity.clone();
+                        let edit = entity.clone();
                         let delete = entity.clone();
                         let parent = notebook.id.clone();
                         let target = notebook.clone();
@@ -575,13 +576,11 @@ impl Workspace {
                                 });
                             },
                         ))
-                        .item(
-                            PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
-                                let _ = rename.update(cx, |this, cx| {
-                                    this.notebook_dialog(None, Some(target.clone()), window, cx)
-                                });
-                            }),
-                        )
+                        .item(PopupMenuItem::new("Edit…").on_click(move |_, window, cx| {
+                            let _ = edit.update(cx, |this, cx| {
+                                this.notebook_dialog(None, Some(target.clone()), window, cx)
+                            });
+                        }))
                         .submenu("Move", window, cx, move |menu, _, cx| {
                             notebook_move_menu(menu, &moving, &move_owner, cx)
                         })
@@ -958,7 +957,14 @@ impl Workspace {
                         div()
                             .h_flex()
                             .gap(NOTE_CARD_GAP)
-                            .child(status_dot(status, cx))
+                            .child(status_marker(status, cx).id("note-status-icon").when_some(
+                                status.map(|status| status.name.clone()),
+                                |marker, name| {
+                                    marker.aria_label(name.clone()).tooltip(move |window, cx| {
+                                        Tooltip::new(name.clone()).build(window, cx)
+                                    })
+                                },
+                            ))
                             .child(
                                 div()
                                     .flex_1()
@@ -1314,7 +1320,7 @@ impl Workspace {
                     .h_flex()
                     .gap_2()
                     .min_w_0()
-                    .child(status_dot(status, cx))
+                    .child(status_marker(status, cx))
                     .child(div().truncate().child(label.to_owned()))
                     .child(
                         Icon::new(IconName::ChevronDown)
@@ -1472,15 +1478,20 @@ fn filter_row(
         )
 }
 
-fn status_dot(status: Option<&Status>, cx: &App) -> Div {
-    let color = status.and_then(|status| theme::status_color(&status.color, cx));
+fn status_marker(status: Option<&Status>, cx: &App) -> Div {
     div()
-        .size(STATUS_DOT_SIZE)
+        .h_flex()
+        .w_4()
         .flex_shrink_0()
-        .rounded_full()
-        .border_1()
-        .border_color(color.unwrap_or(cx.theme().muted_foreground))
-        .when_some(color, |dot, color| dot.bg(color))
+        .justify_center()
+        .when_some(status, |marker, status| {
+            let color =
+                theme::status_color(&status.color, cx).unwrap_or(cx.theme().muted_foreground);
+            marker.child(
+                workspace_icon(icons::status_icon(&status.id, status.icon.as_deref()))
+                    .text_color(color),
+            )
+        })
 }
 
 fn tag_chip(tag: &Tag, cx: &App) -> Div {

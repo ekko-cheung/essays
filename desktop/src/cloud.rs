@@ -91,23 +91,43 @@ impl D1 {
     }
 
     pub async fn ensure_schema(&self) -> Result<(), String> {
-        let table_info = ("PRAGMA table_info(sync_note)".into(), vec![]);
-        let has_pinned = |results: Vec<Vec<Value>>| {
-            results
-                .last()
-                .is_some_and(|columns| columns.iter().any(|c| c["name"] == "pinned"))
-        };
+        let upgrades = [
+            (
+                Table::Note,
+                "pinned",
+                "INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1))",
+            ),
+            (Table::Notebook, "icon", "TEXT"),
+            (Table::Status, "icon", "TEXT"),
+        ];
+        let table_info = |table: Table| (format!("PRAGMA table_info({})", table.remote()), vec![]);
+        let has_column =
+            |columns: &[Value], name: &str| columns.iter().any(|column| column["name"] == name);
         let mut stmts: Vec<Stmt> = remote_schema().into_iter().map(|s| (s, vec![])).collect();
-        stmts.push(table_info.clone());
-        if has_pinned(self.batch(&stmts).await?) {
-            return Ok(());
-        }
-
-        let upgrade = "ALTER TABLE sync_note ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1))";
-        if let Err(error) = self.batch(&[(upgrade.into(), vec![])]).await {
-            // Another device may have upgraded the table since the check.
-            if !self.batch(&[table_info]).await.is_ok_and(has_pinned) {
-                return Err(error);
+        let schema_count = stmts.len();
+        stmts.extend(upgrades.iter().map(|(table, _, _)| table_info(*table)));
+        let results = self.batch(&stmts).await?;
+        let tables = results
+            .get(schema_count..)
+            .filter(|tables| tables.len() == upgrades.len())
+            .ok_or("Missing D1 table metadata")?;
+        for ((table, name, definition), columns) in upgrades.into_iter().zip(tables) {
+            if has_column(columns, name) {
+                continue;
+            }
+            let upgrade = format!(
+                "ALTER TABLE {} ADD COLUMN {name} {definition}",
+                table.remote()
+            );
+            if let Err(error) = self.batch(&[(upgrade, vec![])]).await {
+                // Another device may have upgraded the table since the check.
+                if !self.batch(&[table_info(table)]).await.is_ok_and(|results| {
+                    results
+                        .first()
+                        .is_some_and(|columns| has_column(columns, name))
+                }) {
+                    return Err(error);
+                }
             }
         }
         Ok(())

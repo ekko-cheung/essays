@@ -21,6 +21,8 @@ pub struct NotebookRow {
     pub updated_at: i64,
     pub deleted_at: Option<i64>,
     pub mtime: i64,
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -32,6 +34,8 @@ pub struct StatusRow {
     pub is_default: i64,
     pub deleted_at: Option<i64>,
     pub mtime: i64,
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -113,9 +117,9 @@ impl Table {
     fn columns(self) -> &'static [&'static str] {
         match self {
             Table::Notebook => &[
-                "id", "parent_id", "name", "sort_order", "created_at", "updated_at", "deleted_at", "mtime",
+                "id", "parent_id", "name", "sort_order", "created_at", "updated_at", "deleted_at", "mtime", "icon",
             ],
-            Table::Status => &["id", "name", "color", "sort_order", "is_default", "deleted_at", "mtime"],
+            Table::Status => &["id", "name", "color", "sort_order", "is_default", "deleted_at", "mtime", "icon"],
             Table::Tag => &["id", "name", "color", "deleted_at", "mtime"],
             Table::Note => &[
                 "id", "notebook_id", "title", "body_md", "status_id", "tag_ids", "created_at",
@@ -126,8 +130,8 @@ impl Table {
 
     fn column_types(self) -> &'static str {
         match self {
-            Table::Notebook => "id TEXT PRIMARY KEY, parent_id TEXT, name TEXT NOT NULL, sort_order INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER, mtime INTEGER NOT NULL",
-            Table::Status => "id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, sort_order INTEGER NOT NULL, is_default INTEGER NOT NULL, deleted_at INTEGER, mtime INTEGER NOT NULL",
+            Table::Notebook => "id TEXT PRIMARY KEY, parent_id TEXT, name TEXT NOT NULL, sort_order INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER, mtime INTEGER NOT NULL, icon TEXT",
+            Table::Status => "id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, sort_order INTEGER NOT NULL, is_default INTEGER NOT NULL, deleted_at INTEGER, mtime INTEGER NOT NULL, icon TEXT",
             Table::Tag => "id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, deleted_at INTEGER, mtime INTEGER NOT NULL",
             Table::Note => "id TEXT PRIMARY KEY, notebook_id TEXT NOT NULL, title TEXT NOT NULL, body_md TEXT NOT NULL, status_id TEXT, tag_ids TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER, mtime INTEGER NOT NULL, pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1))",
         }
@@ -240,7 +244,7 @@ impl Db {
         let notebooks = self
             .conn
             .prepare(
-                "SELECT id, parent_id, name, sort_order, created_at, updated_at, deleted_at, mtime
+                "SELECT id, parent_id, name, sort_order, created_at, updated_at, deleted_at, mtime, icon
                  FROM notebook WHERE dirty = 1 LIMIT ?1",
             )?
             .query_map(params![limit as i64], |r| {
@@ -253,6 +257,7 @@ impl Db {
                     updated_at: r.get(5)?,
                     deleted_at: r.get(6)?,
                     mtime: r.get(7)?,
+                    icon: r.get(8)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -260,7 +265,7 @@ impl Db {
         let mut statuses = self
             .conn
             .prepare(
-                "SELECT id, name, color, sort_order, is_default, mtime FROM status
+                "SELECT id, name, color, sort_order, is_default, mtime, icon FROM status
                  WHERE dirty = 1 LIMIT ?1",
             )?
             .query_map(params![limit as i64], |r| {
@@ -272,6 +277,7 @@ impl Db {
                     is_default: r.get(4)?,
                     deleted_at: None,
                     mtime: r.get(5)?,
+                    icon: r.get(6)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -300,6 +306,7 @@ impl Db {
                     is_default: 0,
                     deleted_at: Some(mtime),
                     mtime,
+                    icon: None,
                 });
             } else {
                 tags.push(TagRow { id, name: String::new(), color: "#888888".into(), deleted_at: Some(mtime), mtime });
@@ -385,12 +392,12 @@ impl Db {
                 continue;
             }
             tx.execute(
-                "INSERT INTO notebook (id, parent_id, name, sort_order, created_at, updated_at, deleted_at, mtime, dirty)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)
+                "INSERT INTO notebook (id, parent_id, name, sort_order, created_at, updated_at, deleted_at, mtime, icon, dirty)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)
                  ON CONFLICT(id) DO UPDATE SET parent_id = excluded.parent_id, name = excluded.name,
                    sort_order = excluded.sort_order, updated_at = excluded.updated_at,
-                   deleted_at = excluded.deleted_at, mtime = excluded.mtime, dirty = 0",
-                params![r.id, r.parent_id, r.name, r.sort_order, r.created_at, r.updated_at, r.deleted_at, r.mtime],
+                   deleted_at = excluded.deleted_at, mtime = excluded.mtime, icon = excluded.icon, dirty = 0",
+                params![r.id, r.parent_id, r.name, r.sort_order, r.created_at, r.updated_at, r.deleted_at, r.mtime, r.icon],
             )?;
             stats.applied += 1;
         }
@@ -409,12 +416,12 @@ impl Db {
                     drop_without_tombstone(&tx, "status", &dup)?;
                 }
                 tx.execute(
-                    "INSERT INTO status (id, name, color, sort_order, is_default, mtime, dirty)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)
+                    "INSERT INTO status (id, name, color, sort_order, is_default, mtime, icon, dirty)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
                      ON CONFLICT(id) DO UPDATE SET name = excluded.name, color = excluded.color,
                        sort_order = excluded.sort_order, is_default = excluded.is_default,
-                       mtime = excluded.mtime, dirty = 0",
-                    params![r.id, r.name, r.color, r.sort_order, r.is_default, r.mtime],
+                       mtime = excluded.mtime, icon = excluded.icon, dirty = 0",
+                    params![r.id, r.name, r.color, r.sort_order, r.is_default, r.mtime, r.icon],
                 )?;
                 tx.execute("DELETE FROM sync_tombstone WHERE tbl = 'status' AND id = ?1", params![r.id])?;
             }
@@ -701,6 +708,50 @@ mod tests {
         assert_ne!(ta.id, tb.id);
         assert_eq!(a.get_note(&note.id).unwrap().tag_ids.len(), 1);
         assert_eq!(b.get_note(&note.id).unwrap().tag_ids.len(), 1);
+    }
+
+    #[test]
+    fn notebook_and_status_icons_sync_and_can_be_reset() {
+        let (a, b) = (Db::open_in_memory().unwrap(), Db::open_in_memory().unwrap());
+        let mut remote = Remote::default();
+        let notebook = a
+            .create_notebook_with_icon(None, "Work", Some("briefcase"))
+            .unwrap();
+        let status = a
+            .create_status_with_icon("Review", "#223344", Some("star"))
+            .unwrap();
+        a.rename_notebook(&notebook.id, "Projects").unwrap();
+        a.update_status(&status.id, "In Review", "#334455").unwrap();
+        sync(&a, &mut remote);
+        sync(&b, &mut remote);
+
+        let read_icons = |db: &Db| {
+            let notebook = db
+                .list_notebooks()
+                .unwrap()
+                .into_iter()
+                .find(|n| n.id == notebook.id)
+                .unwrap();
+            let status = db
+                .list_statuses()
+                .unwrap()
+                .into_iter()
+                .find(|s| s.id == status.id)
+                .unwrap();
+            (notebook.icon, status.icon)
+        };
+        assert_eq!(
+            read_icons(&b),
+            (Some("briefcase".into()), Some("star".into()))
+        );
+
+        b.update_notebook_with_icon(&notebook.id, "Projects", None)
+            .unwrap();
+        b.update_status_with_icon(&status.id, "In Review", "#334455", None)
+            .unwrap();
+        sync(&b, &mut remote);
+        sync(&a, &mut remote);
+        assert_eq!(read_icons(&a), (None, None));
     }
 
     #[test]

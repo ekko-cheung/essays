@@ -8,6 +8,7 @@ pub struct Notebook {
     pub id: String,
     pub parent_id: Option<String>,
     pub name: String,
+    pub icon: Option<String>,
     pub sort_order: i64,
 }
 
@@ -15,7 +16,7 @@ impl Db {
     /// All live notebooks, flat; ordered so siblings are in display order.
     pub fn list_notebooks(&self) -> Result<Vec<Notebook>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, parent_id, name, sort_order FROM notebook
+            "SELECT id, parent_id, name, sort_order, icon FROM notebook
              WHERE deleted_at IS NULL ORDER BY sort_order, created_at",
         )?;
         let rows = stmt
@@ -25,6 +26,7 @@ impl Db {
                     parent_id: r.get(1)?,
                     name: r.get(2)?,
                     sort_order: r.get(3)?,
+                    icon: r.get(4)?,
                 })
             })?
             .collect::<std::result::Result<_, _>>()?;
@@ -32,6 +34,15 @@ impl Db {
     }
 
     pub fn create_notebook(&self, parent_id: Option<&str>, name: &str) -> Result<Notebook> {
+        self.create_notebook_with_icon(parent_id, name, None)
+    }
+
+    pub fn create_notebook_with_icon(
+        &self,
+        parent_id: Option<&str>,
+        name: &str,
+        icon: Option<&str>,
+    ) -> Result<Notebook> {
         let name = name.trim();
         if name.is_empty() {
             return Err(Error::Invalid("name must not be empty".into()));
@@ -48,26 +59,37 @@ impl Db {
         let id = uuid::Uuid::now_v7().to_string();
         let now = now_ms();
         self.conn.execute(
-            "INSERT INTO notebook (id, parent_id, name, sort_order, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-            params![id, parent_id, name, sort_order, now],
+            "INSERT INTO notebook (id, parent_id, name, sort_order, created_at, updated_at, icon)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+            params![id, parent_id, name, sort_order, now, icon],
         )?;
         Ok(Notebook {
             id,
             parent_id: parent_id.map(String::from),
             name: name.into(),
+            icon: icon.map(String::from),
             sort_order,
         })
     }
 
     pub fn rename_notebook(&self, id: &str, name: &str) -> Result<()> {
+        self.update_notebook_fields(id, name, None)
+    }
+
+    pub fn update_notebook_with_icon(&self, id: &str, name: &str, icon: Option<&str>) -> Result<()> {
+        self.update_notebook_fields(id, name, Some(icon))
+    }
+
+    fn update_notebook_fields(&self, id: &str, name: &str, icon: Option<Option<&str>>) -> Result<()> {
         let name = name.trim();
         if name.is_empty() {
             return Err(Error::Invalid("name must not be empty".into()));
         }
         let n = self.conn.execute(
-            "UPDATE notebook SET name = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL",
-            params![name, now_ms(), id],
+            "UPDATE notebook SET name = ?1, updated_at = ?2,
+                icon = CASE WHEN ?4 THEN ?5 ELSE icon END
+             WHERE id = ?3 AND deleted_at IS NULL",
+            params![name, now_ms(), id, icon.is_some(), icon.flatten()],
         )?;
         if n == 0 {
             return Err(Error::NotFound(id.into()));

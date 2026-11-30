@@ -8,6 +8,7 @@ pub struct Status {
     pub id: String,
     pub name: String,
     pub color: String,
+    pub icon: Option<String>,
     pub sort_order: i64,
     pub is_default: bool,
     /// Live notes currently using this status.
@@ -18,7 +19,8 @@ impl Db {
     pub fn list_statuses(&self) -> Result<Vec<Status>> {
         let mut stmt = self.conn.prepare(
             "SELECT s.id, s.name, s.color, s.sort_order, s.is_default,
-                    (SELECT COUNT(*) FROM note n WHERE n.status_id = s.id AND n.deleted_at IS NULL)
+                    (SELECT COUNT(*) FROM note n WHERE n.status_id = s.id AND n.deleted_at IS NULL),
+                    s.icon
              FROM status s ORDER BY s.sort_order, s.name",
         )?;
         let rows = stmt
@@ -30,6 +32,7 @@ impl Db {
                     sort_order: r.get(3)?,
                     is_default: r.get::<_, i64>(4)? != 0,
                     note_count: r.get(5)?,
+                    icon: r.get(6)?,
                 })
             })?
             .collect::<std::result::Result<_, _>>()?;
@@ -37,13 +40,22 @@ impl Db {
     }
 
     pub fn create_status(&self, name: &str, color: &str) -> Result<Status> {
+        self.create_status_with_icon(name, color, None)
+    }
+
+    pub fn create_status_with_icon(
+        &self,
+        name: &str,
+        color: &str,
+        icon: Option<&str>,
+    ) -> Result<Status> {
         let name = name.trim();
         self.check_status(name, color, None)?;
         let id = uuid::Uuid::now_v7().to_string();
         self.conn.execute(
-            "INSERT INTO status (id, name, color, sort_order, is_default)
-             VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(sort_order) + 1, 0) FROM status), 0)",
-            params![id, name, color],
+            "INSERT INTO status (id, name, color, sort_order, is_default, icon)
+             VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(sort_order) + 1, 0) FROM status), 0, ?4)",
+            params![id, name, color, icon],
         )?;
         self.list_statuses()?
             .into_iter()
@@ -52,11 +64,32 @@ impl Db {
     }
 
     pub fn update_status(&self, id: &str, name: &str, color: &str) -> Result<()> {
+        self.update_status_fields(id, name, color, None)
+    }
+
+    pub fn update_status_with_icon(
+        &self,
+        id: &str,
+        name: &str,
+        color: &str,
+        icon: Option<&str>,
+    ) -> Result<()> {
+        self.update_status_fields(id, name, color, Some(icon))
+    }
+
+    fn update_status_fields(
+        &self,
+        id: &str,
+        name: &str,
+        color: &str,
+        icon: Option<Option<&str>>,
+    ) -> Result<()> {
         let name = name.trim();
         self.check_status(name, color, Some(id))?;
         let n = self.conn.execute(
-            "UPDATE status SET name = ?1, color = ?2 WHERE id = ?3",
-            params![name, color, id],
+            "UPDATE status SET name = ?1, color = ?2,
+                icon = CASE WHEN ?4 THEN ?5 ELSE icon END WHERE id = ?3",
+            params![name, color, id, icon.is_some(), icon.flatten()],
         )?;
         if n == 0 {
             return Err(Error::NotFound(id.into()));
