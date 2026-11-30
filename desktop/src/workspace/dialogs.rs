@@ -6,6 +6,7 @@ use crate::{
 use gpui_kit::component::{
     Disableable, IndexPath, Selectable, Sizable, WindowExt,
     checkbox::Checkbox,
+    color_picker::{ColorPicker, ColorPickerState},
     dialog::{Confirm, DialogButtonProps},
     form::{Field, Form},
     input::Input,
@@ -290,7 +291,7 @@ impl Workspace {
         open_name_form(
             heading,
             &name,
-            Some(&color),
+            Some((kind, &color)),
             window,
             cx,
             move |name, color, window, cx| {
@@ -430,32 +431,72 @@ impl Workspace {
     }
 }
 
+#[derive(Clone)]
+enum ColorField {
+    Status(Entity<InputState>),
+    Tag(Entity<ColorPickerState>),
+}
+
+impl ColorField {
+    fn value(&self, cx: &App) -> Option<String> {
+        match self {
+            Self::Status(state) => Some(state.read(cx).value().to_string()),
+            Self::Tag(state) => state.read(cx).value().map(|color| {
+                // Tags store opaque RGB. Round the channels to preserve saved colors.
+                let Rgba { r, g, b, .. } = color.into();
+                let [r, g, b] = [r, g, b].map(|channel| (channel * 255.).round() as u8);
+                format!("#{r:02x}{g:02x}{b:02x}")
+            }),
+        }
+    }
+}
+
 fn open_name_form(
     heading: String,
     name: &str,
-    color: Option<&str>,
+    color: Option<(Metadata, &str)>,
     window: &mut Window,
     cx: &mut App,
     submit: impl Fn(&str, Option<&str>, &mut Window, &mut App) -> Result<()> + 'static,
 ) {
     let name = cx.new(|cx| InputState::new(window, cx).default_value(name));
-    let color = color.map(|value| cx.new(|cx| InputState::new(window, cx).default_value(value)));
+    let color = color.map(|(kind, value)| match kind {
+        Metadata::Status => {
+            ColorField::Status(cx.new(|cx| InputState::new(window, cx).default_value(value)))
+        }
+        Metadata::Tag => {
+            let value = theme::metadata_color(value)
+                .or_else(|| theme::metadata_color(essays_core::tag::DEFAULT_TAG_COLOR))
+                .expect("valid default tag color");
+            ColorField::Tag(cx.new(|cx| ColorPickerState::new(window, cx).default_value(value)))
+        }
+    });
     let submit = std::rc::Rc::new(submit);
     let focus = name.clone();
+    let save_focus = cx.focus_handle().tab_stop(true);
     window.open_dialog(cx, move |dialog, _, _| {
         let name_state = name.clone();
         let color_state = color.clone();
         let submit = submit.clone();
-        let mut form = Form::new().child(Field::new().label("Name").child(Input::new(&name)));
-        if let Some(color) = color.as_ref() {
-            form = form.child(Field::new().label("Color").child(Input::new(color)));
-        }
+        let save_action = save_focus.clone();
+        let form = Form::new().child(Field::new().label("Name").child(Input::new(&name)));
+        let form = match &color {
+            Some(ColorField::Status(state)) => {
+                form.child(Field::new().label("Color").child(Input::new(state)))
+            }
+            Some(ColorField::Tag(state)) => form.child(
+                Field::new()
+                    .label("Color")
+                    .child(ColorPicker::new(state).accessibility_label("Tag color")),
+            ),
+            None => form,
+        };
         dialog
             .title(heading.clone())
             .overlay_closable(false)
             .on_ok(move |_, window, cx| {
                 let name = name_state.read(cx).value();
-                let color = color_state.as_ref().map(|state| state.read(cx).value());
+                let color = color_state.as_ref().and_then(|field| field.value(cx));
                 match submit(&name, color.as_deref(), window, cx) {
                     Ok(()) => true,
                     Err(error) => {
@@ -475,11 +516,19 @@ fn open_name_form(
                             .label("Cancel")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
-                    .child(Button::new("save").primary().label("Save").on_click(
-                        |_, window, cx| {
-                            window.dispatch_action(Box::new(Confirm { secondary: false }), cx);
-                        },
-                    )),
+                    .child(
+                        Button::new("save")
+                            .primary()
+                            .label("Save")
+                            .track_focus(&save_focus)
+                            .on_click(move |_, window, cx| {
+                                save_action.dispatch_action(
+                                    &Confirm { secondary: false },
+                                    window,
+                                    cx,
+                                );
+                            }),
+                    ),
             )
     });
     focus.update(cx, |input, cx| {
