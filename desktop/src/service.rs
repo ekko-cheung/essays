@@ -47,6 +47,12 @@ impl Service {
         self.settings.lock().unwrap().clone()
     }
 
+    pub fn profile_dir(&self) -> &Path {
+        self.settings_path
+            .parent()
+            .expect("settings path has a parent")
+    }
+
     pub fn save_settings(&self, update: impl FnOnce(&mut Settings)) -> Result<()> {
         let mut settings = self.settings.lock().unwrap();
         let mut next = settings.clone();

@@ -2,6 +2,7 @@
 
 mod cloud;
 mod desktop;
+mod image_storage;
 mod service;
 mod settings;
 mod single_instance;

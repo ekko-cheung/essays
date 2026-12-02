@@ -1,6 +1,7 @@
 use super::{panes::note_title, *};
 use crate::{
     cloud, desktop,
+    image_storage::PROVIDERS,
     settings::{CloseAction, MarkdownTypography, Settings, SettingsInput},
 };
 use gpui_kit::assets::IconName as WorkspaceIcon;
@@ -672,6 +673,8 @@ struct SettingsForm {
     draft: Settings,
     markdown_font: Entity<SelectState<SearchableVec<String>>>,
     markdown_size: Entity<SelectState<SearchableVec<String>>>,
+    image_fields: Vec<Vec<Entity<InputState>>>,
+    image_provider: usize,
     account: Entity<InputState>,
     database: Entity<InputState>,
     token: Entity<InputState>,
@@ -718,6 +721,31 @@ impl SettingsForm {
                 cx,
             )
         });
+        let image_provider = PROVIDERS
+            .iter()
+            .position(|provider| provider.id == draft.image_storage.provider)
+            .unwrap_or_default();
+        let image_fields = PROVIDERS
+            .iter()
+            .map(|provider| {
+                let options = draft.image_storage.options.get(provider.id);
+                provider
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        let value = options
+                            .and_then(|options| options.get(field.key))
+                            .map_or("", String::as_str);
+                        cx.new(|cx| {
+                            InputState::new(window, cx)
+                                .masked(field.secret)
+                                .default_value(value)
+                                .placeholder(field.placeholder)
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
         let account =
             cx.new(|cx| InputState::new(window, cx).default_value(draft.sync.account_id.clone()));
         let database =
@@ -745,6 +773,8 @@ impl SettingsForm {
             draft,
             markdown_font,
             markdown_size,
+            image_fields,
+            image_provider,
             account,
             database,
             token,
@@ -778,6 +808,22 @@ impl SettingsForm {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let provider = &PROVIDERS[self.image_provider];
+        let options = provider
+            .fields
+            .iter()
+            .zip(&self.image_fields[self.image_provider])
+            .filter_map(|(field, input)| {
+                let value = input.read(cx).value();
+                let value = value.trim();
+                (!value.is_empty()).then(|| (field.key.to_owned(), value.to_owned()))
+            })
+            .collect();
+        let mut image_storage = self.draft.image_storage.clone();
+        if let Err(error) = image_storage.configure(provider, options, self.service.profile_dir()) {
+            window.push_notification(Notification::error(error), cx);
+            return false;
+        }
         let result = self.fields(cx).and_then(|fields| {
             let font_size = self
                 .markdown_size
@@ -794,6 +840,7 @@ impl SettingsForm {
                     font_size,
                 };
                 s.auto_check_updates = self.draft.auto_check_updates;
+                s.image_storage = image_storage;
             })
         });
         if let Err(error) = result {
@@ -814,6 +861,54 @@ impl SettingsForm {
             cx.notify();
         });
         true
+    }
+
+    fn image_storage_fields(&self, cx: &Context<Self>) -> impl IntoElement {
+        let selected = self.image_provider;
+        let fields = PROVIDERS[selected]
+            .fields
+            .iter()
+            .zip(&self.image_fields[selected]);
+        let help = (PROVIDERS[selected].help)(self.service.profile_dir());
+        div()
+            .v_flex()
+            .gap_2()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .pt_3()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Image storage"),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(PROVIDERS.iter().enumerate().map(|(index, provider)| {
+                        Button::new(provider.id)
+                            .outline()
+                            .small()
+                            .label(provider.label)
+                            .selected(selected == index)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.image_provider = index;
+                                cx.notify();
+                            }))
+                    })),
+            )
+            .child(fields.fold(Form::new(), |form, (field, input)| {
+                form.child(Field::new().label(field.label).child(Input::new(input)))
+            }))
+            .when_some(help, |section, help| {
+                section.child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(help),
+                )
+            })
     }
 
     fn test_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -979,6 +1074,7 @@ impl Render for SettingsForm {
                                     })),
                             ),
                     )
+                    .child(self.image_storage_fields(cx))
                     .child(
                         div()
                             .v_flex()

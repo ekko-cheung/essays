@@ -1,11 +1,107 @@
+use super::{View, Workspace};
 use gpui_kit::{
-    App, Context, Entity, EntityInputHandler, KeyDownEvent, Window,
+    App, ClipboardEntry, ClipboardItem, Context, Entity, EntityInputHandler, Focusable,
+    KeyDownEvent, Window,
     base::input::{
         AutoClosingPair, BracketPair, InputBaseState, MultiLineMode,
         language_config::LanguageConfig, set_language_config,
     },
+    component::{WindowExt, button::Button, notification::Notification},
 };
 use markdown::mdast::Node;
+
+impl Workspace {
+    pub(super) fn paste_image<M: MultiLineMode>(
+        &mut self,
+        editor: Entity<InputBaseState<M>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(note_id) = self.note.as_ref().map(|note| note.id.clone()) else {
+            return;
+        };
+        if !editor.read(cx).is_editable() {
+            return;
+        }
+        let Some(clipboard) = cx.read_from_clipboard() else {
+            return;
+        };
+        let images: Vec<_> = clipboard
+            .into_entries()
+            .filter_map(|entry| match entry {
+                ClipboardEntry::Image(image) => Some(image),
+                _ => None,
+            })
+            .collect();
+        if images.is_empty() {
+            return;
+        }
+        cx.stop_propagation();
+        self.image_saves += 1;
+        cx.notify();
+
+        let state = editor.read(cx);
+        let text = state.text().clone();
+        let selection = state.selected_range();
+        let settings = self.service.settings();
+        let live = settings.view == View::Live;
+        let data = self.service.profile_dir().to_owned();
+        let save = self.runtime.spawn(async move {
+            let mut links = Vec::new();
+            for image in images {
+                match settings.image_storage.save(&data, image).await {
+                    Ok(reference) => links.push(format!("![Image](<{reference}>)")),
+                    Err(error) => return (links.join("\n"), Some(error)),
+                }
+            }
+            (links.join("\n"), None)
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let (markdown, error) = match save.await {
+                Ok(result) => result,
+                Err(error) => (String::new(), Some(error.to_string())),
+            };
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.image_saves -= 1;
+                cx.notify();
+                if let Some(error) = error {
+                    view.report(error, cx);
+                }
+                if markdown.is_empty() {
+                    return;
+                }
+                let mode = view.service.settings().view;
+                let state = editor.read(cx);
+                if view.note.as_ref().is_some_and(|note| note.id == note_id)
+                    && mode != View::Preview
+                    && (mode == View::Live) == live
+                    && state.focus_handle(cx).is_focused(window)
+                    && state.text() == &text
+                    && state.selected_range() == selection
+                {
+                    editor.update(cx, |state, cx| state.replace(markdown, window, cx));
+                } else {
+                    window.push_notification(
+                        Notification::info("Image saved. The paste location has changed.").action(
+                            move |_, _, _| {
+                                let markdown = markdown.clone();
+                                Button::new("copy-image-link")
+                                    .label("Copy Markdown")
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            markdown.clone(),
+                                        ));
+                                    })
+                            },
+                        ),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+}
 
 pub(super) fn register_brackets(cx: &mut App) {
     // Use the Markdown syntax provider with prose-friendly pairing rules.

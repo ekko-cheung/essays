@@ -10,6 +10,7 @@ use super::theme::{
 use super::*;
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::assets::IconName as WorkspaceIcon;
+use gpui_kit::base::input::Paste;
 use gpui_kit::component::{
     Disableable, Icon, IconName, Selectable, Sizable,
     button::ButtonCustomVariant,
@@ -1078,6 +1079,8 @@ impl Workspace {
         };
         let (save_label, save_color) = if self.save_failed {
             ("Save failed", cx.theme().danger)
+        } else if self.image_saves > 0 {
+            ("Saving image…", cx.theme().muted_foreground)
         } else if self.is_dirty(cx) {
             ("Editing…", cx.theme().muted_foreground)
         } else {
@@ -1125,7 +1128,13 @@ impl Workspace {
                 .when(mode == View::Preview, |pane| pane.px_6())
                 .child(
                     super::theme::style_markdown_preview(
-                        TextView::markdown(format!("preview-{}", note.id), markdown),
+                        TextView::markdown(format!("preview-{}", note.id), markdown).image_source(
+                            {
+                                let settings = settings.image_storage.clone();
+                                let data = self.service.profile_dir().to_owned();
+                                move |uri| settings.image_source(&data, uri)
+                            },
+                        ),
                         &settings.markdown,
                         cx,
                     )
@@ -1142,12 +1151,17 @@ impl Workspace {
                     }),
                 )
         };
+        let image_storage = settings.image_storage.clone();
+        let profile_dir = self.service.profile_dir().to_owned();
         let source = || {
             div()
                 .v_flex()
                 .size_full()
                 .min_w_0()
                 .min_h_0()
+                .capture_action(cx.listener(|this, _: &Paste, window, cx| {
+                    this.paste_image(this.editor.clone(), window, cx);
+                }))
                 .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if this.service.settings().auto_close_brackets {
                         super::markdown_edit::complete_fence(&this.editor, event, window, cx);
@@ -1172,6 +1186,9 @@ impl Workspace {
                 .min_h_0()
                 .px_3()
                 .pt_2()
+                .capture_action(cx.listener(|this, _: &Paste, window, cx| {
+                    this.paste_image(this.live_editor.clone(), window, cx);
+                }))
                 .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if this.service.settings().auto_close_brackets {
                         super::markdown_edit::complete_fence(&this.live_editor, event, window, cx);
@@ -1188,7 +1205,7 @@ impl Workspace {
                                 .h(relative(1.))
                                 .appearance(false)
                                 .aria_label("Markdown live preview")
-                                .token(|token, _, cx| {
+                                .token(move |token, _, cx| {
                                     let label = token.token().id();
                                     match label.as_ref() {
                                         "hide" => div().size(px(0.)),
@@ -1212,6 +1229,16 @@ impl Workspace {
                                                         )
                                                     }),
                                             ),
+                                        label if let Some(uri) = label.strip_prefix("image:") => {
+                                            div().size(token.line_height()).child(
+                                                img(image_storage.image_source(
+                                                    &profile_dir,
+                                                    &uri.to_owned().into(),
+                                                ))
+                                                .size_full()
+                                                .object_fit(ObjectFit::Contain),
+                                            )
+                                        }
                                         _ => div().child(label.clone()),
                                     }
                                 }),

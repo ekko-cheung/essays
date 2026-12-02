@@ -4,7 +4,7 @@ Essays is a native Markdown notebook for Windows x64 and macOS 15 or later on Ap
 
 ## Run from source
 
-Install stable Rust and the platform tools in the [GPUI Kit installation guide](https://gpui-kit.com/docs/installation/). On Windows use the MSVC toolchain. On macOS install Xcode Command Line Tools.
+Install stable Rust 1.98 or newer and the platform tools in the [GPUI Kit installation guide](https://gpui-kit.com/docs/installation/). On Windows use the MSVC toolchain. On macOS install Xcode Command Line Tools.
 
 ```sh
 cargo run --locked -p essays

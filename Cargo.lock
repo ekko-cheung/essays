@@ -1517,9 +1517,10 @@ dependencies = [
 
 [[package]]
 name = "essays"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "chrono",
+ "data-url",
  "dirs 6.0.0",
  "essays-core",
  "gpui-kit",
@@ -1534,6 +1535,7 @@ dependencies = [
  "tokio",
  "tray-icon",
  "tree-sitter",
+ "uuid",
  "windows-sys 0.61.2",
  "winresource",
 ]

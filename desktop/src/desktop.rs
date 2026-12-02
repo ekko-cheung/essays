@@ -1,4 +1,5 @@
 use crate::{
+    image_storage::PreviewHttp,
     service::{APP_ID, Result, Service},
     settings::CloseAction,
     single_instance::PrimaryInstance,
@@ -54,6 +55,10 @@ pub fn run() {
             Ok(startup) => startup,
             Err(error) => return startup_error(error, cx),
         };
+        match PreviewHttp::new(runtime.handle().clone()) {
+            Ok(client) => cx.set_http_client(Arc::new(client)),
+            Err(error) => eprintln!("Couldn’t initialize remote image previews. {error}"),
+        }
         let (commands, mut events) = mpsc::unbounded_channel();
         #[cfg(any(windows, target_os = "macos"))]
         bind_tray_events(&commands);

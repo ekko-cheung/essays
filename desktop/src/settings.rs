@@ -1,6 +1,7 @@
 //! App settings, stored as JSON in the app data dir (not in the notes database,
 //! so they are per-device and never synced).
 
+use crate::image_storage::ImageStorageSettings;
 use serde::{Deserialize, Serialize};
 use std::{io::Write, path::Path};
 
@@ -49,6 +50,7 @@ pub struct Settings {
     pub sync: SyncSettings,
     pub appearance: Appearance,
     pub markdown: MarkdownTypography,
+    pub image_storage: ImageStorageSettings,
     pub view: View,
     pub include_descendants: bool,
     pub auto_check_updates: bool,
@@ -67,6 +69,7 @@ impl Default for Settings {
             sync: SyncSettings::default(),
             appearance: Appearance::System,
             markdown: MarkdownTypography::default(),
+            image_storage: ImageStorageSettings::default(),
             view: View::Split,
             include_descendants: true,
             auto_check_updates: true,

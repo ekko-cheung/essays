@@ -19,7 +19,7 @@ use tree_sitter::{InputEdit, Point};
 pub(super) struct LivePreview {
     source: SharedString,
     marks: Vec<(Range<usize>, Mark)>,
-    syntax: Vec<(Range<usize>, &'static str)>,
+    syntax: Vec<(Range<usize>, SharedString)>,
     code_blocks: Vec<CodeBlock>,
     code_highlighter: Option<SyntaxHighlighter>,
     code_theme: Option<Arc<HighlightTheme>>,
@@ -309,12 +309,12 @@ impl LivePreview {
         self.syntax
             .iter()
             .filter(|(range, _)| range.end <= self.editing.start || range.start >= self.editing.end)
-            .map(|(range, label)| (range, *label))
+            .map(|(range, label)| (range, label.clone()))
             .chain(
                 self.code_blocks
                     .iter()
                     .filter(|block| !block.is_editing(&self.editing))
-                    .flat_map(|block| block.fences.iter().map(|range| (range, "hide"))),
+                    .flat_map(|block| block.fences.iter().map(|range| (range, "hide".into()))),
             )
             .try_fold(plain.clone(), |content, (range, label)| {
                 let token = InlineToken::new(label, self.source[range.clone()].to_owned());
@@ -363,6 +363,7 @@ impl LivePreview {
                     self.replace(end..outer.end, "hide", source);
                 }
                 Node::Code(code) => self.code_blocks.push(CodeBlock::new(outer, code, source)),
+                Node::Image(image) => self.replace(outer, format!("image:{}", image.url), source),
                 Node::Blockquote(_) => {
                     if source[outer.clone()].starts_with('>') {
                         self.replace(outer.start..outer.start + 1, "│", source);
@@ -397,14 +398,14 @@ impl LivePreview {
         }
     }
 
-    fn replace(&mut self, range: Range<usize>, label: &'static str, source: &str) {
+    fn replace(&mut self, range: Range<usize>, label: impl Into<SharedString>, source: &str) {
         if let Some(marker) = source.get(range.clone())
             && !marker.is_empty()
             && !marker
                 .chars()
                 .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
         {
-            self.syntax.push((range, label));
+            self.syntax.push((range, label.into()));
         }
     }
 }
@@ -536,6 +537,21 @@ mod tests {
                 "- [x]"
             ]
         );
+    }
+
+    #[test]
+    fn pasted_image_keeps_its_markdown_in_live_preview() {
+        let image = "![Image](<pic/018f75cf-749a-7ea5-8a4c-11f369f04bd9.png>)";
+        let source = format!("Before\n\n{image}");
+        let mut preview = LivePreview::parse(source.clone().into());
+        let content = preview.content_for_preview();
+        assert_eq!(content.text().as_ref(), source);
+        let token = content.tokens()[0].token();
+        assert!(token.id().starts_with("image:pic/"));
+        assert_eq!(token.text().as_ref(), image);
+
+        preview.editing = source.find(image).unwrap()..source.len();
+        assert!(preview.content_for_preview().tokens().is_empty());
     }
 
     #[test]
