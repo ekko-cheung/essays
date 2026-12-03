@@ -1,7 +1,7 @@
 use super::{View, Workspace};
 use gpui_kit::{
-    App, ClipboardEntry, ClipboardItem, Context, Entity, EntityInputHandler, Focusable,
-    KeyDownEvent, Window,
+    App, ClipboardEntry, ClipboardItem, Context, Entity, EntityInputHandler, Focusable, Image,
+    ImageFormat, KeyDownEvent, Window,
     base::input::{
         AutoClosingPair, BracketPair, InputBaseState, MultiLineMode,
         language_config::LanguageConfig, set_language_config,
@@ -9,6 +9,64 @@ use gpui_kit::{
     component::{WindowExt, button::Button, notification::Notification},
 };
 use markdown::mdast::Node;
+use std::path::{Path, PathBuf};
+
+enum PastedImage {
+    Encoded(Image),
+    File(PathBuf, ImageFormat),
+}
+
+impl PastedImage {
+    async fn read(self) -> crate::service::Result<Image> {
+        match self {
+            Self::Encoded(image) => Ok(image),
+            Self::File(path, format) => tokio::task::spawn_blocking(move || {
+                std::fs::read(&path)
+                    .map(|bytes| Image::from_bytes(format, bytes))
+                    .map_err(|error| format!("Couldn’t read {}. {error}", path.display()))
+            })
+            .await
+            .map_err(|error| error.to_string())?,
+        }
+    }
+}
+
+fn clipboard_images(clipboard: ClipboardItem) -> Vec<PastedImage> {
+    let mut images = Vec::new();
+    let mut files = Vec::new();
+    for entry in clipboard.into_entries() {
+        match entry {
+            ClipboardEntry::Image(image) => images.push(PastedImage::Encoded(image)),
+            ClipboardEntry::ExternalPaths(paths) => files.extend(paths.0),
+            ClipboardEntry::String(_) => {}
+        }
+    }
+    if !images.is_empty() {
+        return images;
+    }
+
+    // Let the editor paste paths as text if any of the copied files is not an image.
+    files
+        .into_iter()
+        .map(|path| image_file_format(&path).map(|format| PastedImage::File(path, format)))
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
+}
+
+fn image_file_format(path: &Path) -> Option<ImageFormat> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => Some(ImageFormat::Png),
+        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
+        "webp" => Some(ImageFormat::Webp),
+        "gif" => Some(ImageFormat::Gif),
+        "svg" => Some(ImageFormat::Svg),
+        "bmp" => Some(ImageFormat::Bmp),
+        "tif" | "tiff" => Some(ImageFormat::Tiff),
+        "ico" => Some(ImageFormat::Ico),
+        "pnm" | "pbm" | "pgm" | "ppm" => Some(ImageFormat::Pnm),
+        _ => None,
+    }
+}
 
 impl Workspace {
     pub(super) fn paste_image<M: MultiLineMode>(
@@ -26,13 +84,7 @@ impl Workspace {
         let Some(clipboard) = cx.read_from_clipboard() else {
             return;
         };
-        let images: Vec<_> = clipboard
-            .into_entries()
-            .filter_map(|entry| match entry {
-                ClipboardEntry::Image(image) => Some(image),
-                _ => None,
-            })
-            .collect();
+        let images = clipboard_images(clipboard);
         if images.is_empty() {
             return;
         }
@@ -49,6 +101,10 @@ impl Workspace {
         let save = self.runtime.spawn(async move {
             let mut links = Vec::new();
             for image in images {
+                let image = match image.read().await {
+                    Ok(image) => image,
+                    Err(error) => return (links.join("\n"), Some(error)),
+                };
                 match settings.image_storage.save(&data, image).await {
                     Ok(reference) => links.push(format!("![Image](<{reference}>)")),
                     Err(error) => return (links.join("\n"), Some(error)),
@@ -57,7 +113,7 @@ impl Workspace {
             (links.join("\n"), None)
         });
         cx.spawn_in(window, async move |view, cx| {
-            let (markdown, error) = match save.await {
+            let (mut markdown, error) = match save.await {
                 Ok(result) => result,
                 Err(error) => (String::new(), Some(error.to_string())),
             };
@@ -79,6 +135,10 @@ impl Workspace {
                     && state.text() == &text
                     && state.selected_range() == selection
                 {
+                    if live {
+                        // The current line shows Markdown source in live preview.
+                        markdown.push('\n');
+                    }
                     editor.update(cx, |state, cx| state.replace(markdown, window, cx));
                 } else {
                     window.push_notification(
@@ -183,7 +243,51 @@ fn inside_code(node: &Node, offset: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::starts_fence;
+    use super::{clipboard_images, starts_fence};
+    use crate::image_storage::ImageStorageSettings;
+    use gpui_kit::{ClipboardEntry, ClipboardItem, ExternalPaths, ImageFormat};
+    use std::path::PathBuf;
+
+    #[tokio::test]
+    async fn copied_image_files_are_saved_as_managed_attachments() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("示例 image.PNG");
+        let bytes = include_bytes!("../../assets/32x32.png");
+        std::fs::write(&path, bytes).unwrap();
+        let clipboard = ClipboardItem {
+            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                [path].into_iter().collect(),
+            ))],
+        };
+        let mut images = clipboard_images(clipboard);
+        assert_eq!(images.len(), 1);
+        let image = images.pop().unwrap().read().await.unwrap();
+        assert_eq!(image.format, ImageFormat::Png);
+
+        let reference = ImageStorageSettings::default()
+            .save(directory.path(), image)
+            .await
+            .unwrap();
+        assert!(reference.starts_with("pic/"));
+        assert_eq!(
+            std::fs::read(directory.path().join(reference)).unwrap(),
+            bytes
+        );
+    }
+
+    #[test]
+    fn plain_path_text_and_mixed_file_lists_use_the_normal_paste() {
+        assert!(clipboard_images(ClipboardItem::new_string("image.png".into())).is_empty());
+        let clipboard = ClipboardItem {
+            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                ["image.png", "notes.txt"]
+                    .into_iter()
+                    .map(PathBuf::from)
+                    .collect(),
+            ))],
+        };
+        assert!(clipboard_images(clipboard).is_empty());
+    }
 
     #[test]
     fn completes_a_new_fence_without_reopening_existing_code() {
