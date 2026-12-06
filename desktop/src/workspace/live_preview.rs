@@ -38,6 +38,8 @@ pub(super) struct LivePreview {
     code_blocks: Vec<CodeBlock>,
     code_highlighter: Option<SyntaxHighlighter>,
     code_theme: Option<Arc<HighlightTheme>>,
+    code_decorations: Vec<TextDecoration>,
+    comment_gaps: Vec<Replacement>,
     selection: Range<usize>,
     viewport: Range<usize>,
     ready: bool,
@@ -170,7 +172,14 @@ struct CodeBlock {
     source: Range<usize>,
     body: Range<usize>,
     fences: Vec<Range<usize>>,
-    has_language: bool,
+    language: Option<SharedString>,
+    toolbar: Option<CodeToolbar>,
+}
+
+#[derive(Clone)]
+pub(super) struct CodeToolbar {
+    pub(super) language: Option<SharedString>,
+    pub(super) code: SharedString,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -212,6 +221,17 @@ impl LivePreview {
 
     pub(super) fn table_rows(&self) -> Arc<HashMap<usize, TableRow>> {
         self.block_rows.clone()
+    }
+
+    pub(super) fn code_toolbars(&self) -> HashMap<usize, CodeToolbar> {
+        let first = self
+            .code_blocks
+            .partition_point(|block| block.source.start < self.viewport.start);
+        self.code_blocks[first..]
+            .iter()
+            .take_while(|block| block.source.start < self.viewport.end)
+            .filter_map(|block| Some((block.source.start, block.toolbar.clone()?)))
+            .collect()
     }
 
     pub(super) fn graphics(&self) -> Arc<Vec<GraphicPlacement>> {
@@ -308,26 +328,9 @@ impl LivePreview {
             refresh_selection && self.inline.activate(&self.selection, &self.viewport);
         let blocks_changed =
             refresh_selection && self.blocks.activate(&self.selection, &self.viewport);
-        let tokens_changed = viewport_changed || inline_changed || blocks_changed;
-        let projected = if tokens_changed {
-            self.pending_projection = None;
-            self.project_tokens(state, cx);
-            false
-        } else if let Some(content) = self
-            .pending_projection
-            .as_ref()
-            .and_then(PendingProjection::take_result)
-        {
-            self.pending_projection = None;
-            Self::install_tokens(state, content, cx);
-            true
-        } else {
-            false
-        };
-
         let theme = cx.theme();
         let graphic_theme = GraphicTheme::new(!theme.is_dark(), theme.foreground);
-        let code_theme = theme.highlight_theme.clone();
+        let code_theme = super::theme::markdown_code_theme(theme.is_dark());
         let code_theme_changed = self
             .code_theme
             .as_ref()
@@ -369,16 +372,43 @@ impl LivePreview {
                     .collect(),
             );
         }
-        if viewport_changed || inline_changed || code_theme_changed || self.colors != Some(colors) {
-            self.colors = Some(colors);
-            self.decorations = self.decorations_for_preview(colors);
+        if viewport_changed || code_theme_changed {
             if source_changed || self.code_highlighter.is_none() {
                 self.update_code_highlighter(state.text(), edit);
             }
-            self.decorations
-                .extend(self.code_styles(&self.viewport, &code_theme));
+            self.code_decorations = self.code_styles(&self.viewport, &code_theme);
+            let comment = code_theme.style("comment").and_then(|style| style.color);
+            self.comment_gaps = self
+                .code_decorations
+                .iter()
+                .filter(|decoration| decoration.style.color == comment)
+                .filter_map(|decoration| comment_gap(&self.source, decoration.range.start))
+                .collect();
             self.code_theme = Some(code_theme);
         }
+        if viewport_changed || inline_changed || code_theme_changed || self.colors != Some(colors) {
+            self.colors = Some(colors);
+            self.decorations = self.decorations_for_preview(colors);
+            self.decorations
+                .extend(self.code_decorations.iter().cloned());
+        }
+        let tokens_changed = viewport_changed || inline_changed || blocks_changed;
+        let projected = if tokens_changed {
+            self.pending_projection = None;
+            self.project_tokens(state, cx);
+            false
+        } else if let Some(content) = self
+            .pending_projection
+            .as_ref()
+            .and_then(PendingProjection::take_result)
+        {
+            self.pending_projection = None;
+            Self::install_tokens(state, content, cx);
+            true
+        } else {
+            false
+        };
+
         if state.decorations() != self.decorations {
             state.set_decorations(self.decorations.clone(), cx);
         }
@@ -527,6 +557,7 @@ impl LivePreview {
                         ),
                     ));
                     let color = super::theme::markdown_code_background(cx);
+                    let border = super::theme::markdown_code_border(cx);
                     let text = state.text();
                     let first_block = ranges.partition_point(|range| range.end <= previous_start);
                     window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
@@ -559,7 +590,12 @@ impl LivePreview {
                                 point(viewport.left(), top - padding_y),
                                 point(viewport.right(), bottom + padding_y),
                             );
-                            window.paint_quad(fill(rect, color).corner_radii(px(4.)));
+                            window.paint_quad(
+                                fill(rect, color)
+                                    .border_widths(px(1.))
+                                    .border_color(border)
+                                    .corner_radii(px(6.)),
+                            );
                         }
                         for (block, image) in visible_graphics {
                             block.paint(state, &visible, input_bounds, image, window);
@@ -626,7 +662,7 @@ impl LivePreview {
         if !self
             .code_blocks
             .iter()
-            .any(|block| block.has_language && !block.body.is_empty())
+            .any(|block| block.language.is_some() && !block.body.is_empty())
         {
             self.code_highlighter = None;
             return;
@@ -682,7 +718,7 @@ impl LivePreview {
                 self.code_blocks[first..]
                     .iter()
                     .take_while(move |block| block.body.start < range.end)
-                    .filter(|block| block.has_language && !block.body.is_empty())
+                    .filter(|block| block.language.is_some() && !block.body.is_empty())
                     .map(move |block| {
                         TextDecoration::new(
                             range.start.max(block.body.start)..range.end.min(block.body.end),
@@ -708,6 +744,14 @@ impl LivePreview {
             .inactive(viewport)
             .chain(self.inline.inactive(viewport))
             .flat_map(|element| element.replacements[replacements(element)].iter())
+            .chain(self.comment_gaps.iter().filter(|gap| {
+                let index = self
+                    .code_blocks
+                    .partition_point(|block| block.body.end <= gap.range.start);
+                self.code_blocks.get(index).is_some_and(|block| {
+                    block.body.contains(&gap.range.start) && !block.is_editing(&self.selection)
+                })
+            }))
             .collect::<Vec<_>>();
         // A block replacement owns any inline markers inside it. Add in source order.
         markers.sort_by_key(|marker| (marker.range.start, std::cmp::Reverse(marker.range.end)));
@@ -723,6 +767,26 @@ impl LivePreview {
     }
 }
 
+fn comment_gap(source: &str, start: usize) -> Option<Replacement> {
+    let opener = ["//", "/*", "#", "--"]
+        .into_iter()
+        .find(|opener| source[start..].starts_with(opener))?;
+    let prefix = source[..start].rsplit('\n').next()?;
+    if prefix.trim().is_empty() || prefix.ends_with('\t') || prefix.ends_with("  ") {
+        return None;
+    }
+    let label = if prefix.ends_with(' ') {
+        "comment-gap-1"
+    } else {
+        "comment-gap-2"
+    };
+    Some(Replacement {
+        range: start..start + opener.len(),
+        label: label.into(),
+        row: None,
+    })
+}
+
 impl CodeBlock {
     fn is_editing(&self, editing: &Range<usize>) -> bool {
         intersects(&self.source, editing)
@@ -732,7 +796,12 @@ impl CodeBlock {
         if self.is_editing(editing) || self.body.is_empty() {
             self.source.clone()
         } else {
-            self.body.clone()
+            let start = if self.toolbar.is_some() {
+                self.source.start
+            } else {
+                self.body.start
+            };
+            start..self.body.end
         }
     }
 
@@ -742,7 +811,8 @@ impl CodeBlock {
             source: range.clone(),
             body: range.clone(),
             fences: Vec::new(),
-            has_language: code.lang.is_some(),
+            language: code.lang.clone().map(Into::into),
+            toolbar: None,
         };
         let Some(marker) = raw
             .bytes()
@@ -759,6 +829,16 @@ impl CodeBlock {
         let opening_end = raw.find('\n').unwrap_or(raw.len());
         let opener = raw[..opening_end].trim_end_matches(['\r', ' ', '\t']);
         block.add_fence(range.start..range.start + opener.len(), source);
+        let line_start = source[..range.start].rfind('\n').map_or(0, |at| at + 1);
+        if source[line_start..range.start].trim().is_empty()
+            && !raw[..opening_end].trim_end_matches('\r').contains('\t')
+            && opening_end < raw.len()
+        {
+            block.toolbar = Some(CodeToolbar {
+                language: block.language.clone(),
+                code: code.value.clone().into(),
+            });
+        }
         block.body.start = (range.start + opening_end + 1).min(range.end);
         let after_opening = &source[block.body.start..range.end];
         let body_lines = if code.value.is_empty() {
@@ -914,6 +994,36 @@ mod tests {
                     assert!(state.marked_text_range(window, cx).is_none());
                     assert_eq!(state.value(), "Start你 **bold** and - [ ] task");
                     assert_eq!(state.tokens().len(), 2);
+                });
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn inline_comment_spacing_is_only_a_preview_decoration(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+
+        cx.update(gpui_kit::init);
+        let source = "Notes\n\n~~~go\nif true { return } // 排空\n~~~";
+        let handle = cx.add_window(|_, _| TestWindow);
+        handle
+            .update(cx, |_, window, cx| {
+                let editor = cx.new(|cx| TextareaState::new(window, cx).default_value(source));
+                editor.update(cx, |state, cx| {
+                    let mut preview = LivePreview::default();
+                    preview.update(state, window, cx);
+                    let start = source.find("//").unwrap();
+                    assert!(state.tokens().iter().any(|span| {
+                        span.range() == (start..start + 2)
+                            && span.token().id().as_ref() == "comment-gap-1"
+                            && span.token().text().as_ref() == "//"
+                    }));
+                    assert_eq!(state.value(), source);
+                    let at = source.find("true").unwrap();
+                    state.set_selected_range(at..at, cx);
+                    preview.update(state, window, cx);
+                    assert!(state.tokens().is_empty());
+                    assert_eq!(state.value(), source);
                 });
             })
             .unwrap();
@@ -1111,13 +1221,21 @@ mod tests {
                 .map(|span| span.token().text().to_string())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(hidden(&snapshot), ["~~~~js", "~~~~", "```rust"]);
+        assert_eq!(hidden(&snapshot), ["~~~~js", "~~~~"]);
+        assert!(snapshot.tokens().iter().any(|span| {
+            span.token().id().as_ref() == "code-toolbar"
+                && span.token().text().as_ref() == concat!("```", "rust")
+        }));
+        assert_eq!(
+            preview.code_blocks[1].toolbar.as_ref().unwrap().code,
+            "last line"
+        );
         let block = &preview.code_blocks[0];
         assert_eq!(&source[block.preview_range(&(0..0))], "> const a = 1;\r\n");
         let cursor = source.find("const").unwrap();
         assert_eq!(block.preview_range(&(cursor..cursor)), block.source);
         let snapshot = content(&mut preview, cursor..cursor);
-        assert_eq!(hidden(&snapshot), ["```rust"]);
+        assert!(hidden(&snapshot).is_empty());
         assert_eq!(&source[preview.code_blocks[1].body.clone()], "last line");
     }
 
@@ -1192,6 +1310,54 @@ mod tests {
         let markers = preview.replacements_in_viewport(&viewport);
         assert_eq!(markers.len(), 20);
         assert!(projection::needs_background(&markers));
+    }
+
+    #[test]
+    fn go_fences_distinguish_keywords_calls_types_literals_and_comments() {
+        use crate::workspace::theme::{markdown_code_theme, register_code_highlighting};
+
+        register_code_highlighting();
+        let source = "Notes\n\n~~~go\nfunc Work[T any](mu Lockable) T {\n\tmu.Lock() // 注释\n\tif true { return nil }\n\tprintln(\"green\", 0)  // already spaced\n}\n~~~";
+        let mut preview = parse(source);
+        preview.update_code_highlighter(&Rope::from(source), None);
+        for dark in [false, true] {
+            let theme = markdown_code_theme(dark);
+            let styles = preview.code_styles(&(0..source.len()), &theme);
+            for (literal, group) in [
+                ("func", "keyword"),
+                ("Work", "function"),
+                ("Lock()", "function"),
+                ("[", "type"),
+                ("T any", "type"),
+                ("Lockable", "type"),
+                ("\"green\"", "string"),
+                ("0", "number"),
+                ("nil", "number"),
+                ("true", "number"),
+                ("// 注释", "comment"),
+            ] {
+                let start = source.find(literal).unwrap();
+                let decoration = styles
+                    .iter()
+                    .find(|entry| entry.range.contains(&start))
+                    .unwrap_or_else(|| panic!("missing style for {literal}: {styles:?}"));
+                assert_eq!(
+                    decoration.style.color,
+                    theme.style(group).unwrap().color,
+                    "{literal}"
+                );
+                assert!(decoration.style.font_style.is_none(), "{literal}");
+            }
+        }
+        let gap = comment_gap(source, source.find("// 注释").unwrap()).unwrap();
+        assert_eq!(gap.label.as_ref(), "comment-gap-1");
+        assert_eq!(&source[gap.range], "//");
+        assert!(comment_gap(source, source.find("// already spaced").unwrap()).is_none());
+        assert_eq!(
+            comment_gap("call()// comment", 6).unwrap().label.as_ref(),
+            "comment-gap-2"
+        );
+        assert!(comment_gap("\t// comment", 1).is_none());
     }
 
     #[test]

@@ -79,6 +79,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("up", PreviousNote, Some("EssaysNoteList")),
     ]);
     markdown_edit::register_brackets(cx);
+    theme::register_code_highlighting();
 }
 
 pub struct Workspace {
@@ -130,7 +131,12 @@ impl Workspace {
                 .line_number(false)
                 .auto_close(settings.auto_close_brackets)
         });
-        let live_editor = cx.new(|cx| TextareaState::new(window, cx));
+        let live_editor = cx.new(|cx| {
+            TextareaState::new(window, cx).tab_size(gpui_kit::base::input::TabSize {
+                tab_size: 4,
+                hard_tabs: false,
+            })
+        });
         let subscriptions = vec![
             cx.subscribe_in(&search, window, |this, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {

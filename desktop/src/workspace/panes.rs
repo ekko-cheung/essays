@@ -1156,6 +1156,7 @@ impl Workspace {
         let live_editor = self.live_editor.clone();
         let table_rows = self.live_preview.table_rows();
         let graphics = self.live_preview.graphics();
+        let code_toolbars = self.live_preview.code_toolbars();
         let source = || {
             div()
                 .v_flex()
@@ -1212,6 +1213,25 @@ impl Workspace {
                                     let label = token.token().id();
                                     let widget = match label.as_ref() {
                                         "hide" => div().size(px(0.)),
+                                        "code-toolbar" => {
+                                            let mut row = div().flex().items_center().justify_end()
+                                                .w((token.available_width() - px(24.)).max(px(0.)))
+                                                .h(token.line_height());
+                                            if let Some(toolbar) = code_toolbars.get(&token.range().start) {
+                                                row = row.child(super::theme::code_toolbar(toolbar.language.clone(), toolbar.code.clone(), cx));
+                                            }
+                                            row
+                                        }
+                                        "comment-gap-1" | "comment-gap-2" => {
+                                            let text = window.text_style();
+                                            let font = window.text_system().resolve_font(&text.font());
+                                            let space = window.text_system().layout_width(font, text.font_size.to_pixels(window.rem_size()), ' ');
+                                            let padding = if label.as_ref() == "comment-gap-1" { space } else { space * 2. };
+                                            let theme = super::theme::markdown_code_theme(cx.theme().is_dark());
+                                            div().pl(padding)
+                                                .text_color(theme.style("comment").and_then(|style| style.color).unwrap_or(cx.theme().muted_foreground))
+                                                .child(token.token().text().clone())
+                                        }
                                         "rule" => div()
                                             .w(token.available_width())
                                             .h(px(1.))

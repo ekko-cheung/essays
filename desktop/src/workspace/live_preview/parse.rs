@@ -175,8 +175,13 @@ impl LivePreview {
                         return;
                     }
                     let block = CodeBlock::new(outer, code, source);
-                    for range in &block.fences {
-                        element.replace(range.clone(), "hide", source);
+                    for (index, range) in block.fences.iter().enumerate() {
+                        let label = if index == 0 && block.toolbar.is_some() {
+                            "code-toolbar"
+                        } else {
+                            "hide"
+                        };
+                        element.replace(range.clone(), label, source);
                     }
                     self.blocks.elements.push(element);
                     self.code_blocks.push(block);

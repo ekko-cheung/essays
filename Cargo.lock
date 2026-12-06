@@ -1785,7 +1785,7 @@ dependencies = [
 
 [[package]]
 name = "essays"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "chrono",
  "data-url",

@@ -1,12 +1,16 @@
 use crate::settings::{Appearance, MarkdownTypography};
 use gpui_kit::{
-    App, FontWeight, HighlightStyle, Hsla, Pixels, StyleRefinement, Styled, Window,
+    App, ClipboardItem, FontWeight, HighlightStyle, Hsla, InteractiveElement, MouseButton,
+    ParentElement, Pixels, SharedString, StyleRefinement, Styled, Window,
     component::{
-        ActiveTheme, Theme, ThemeMode,
+        ActiveTheme, Icon, IconName, Sizable, Theme, ThemeMode,
+        button::{Button, ButtonVariants},
+        highlighter::{HighlightTheme, LanguageRegistry, ThemeStyle},
         text::{TextView, TextViewStyle},
     },
-    hsla, px, relative, rems, rgb, transparent_black,
+    div, hsla, px, relative, rems, rgb, transparent_black,
 };
+use std::sync::{Arc, LazyLock, Once};
 
 struct Palette {
     editor: u32,
@@ -92,7 +96,7 @@ const LIGHT: Palette = Palette {
     action: 0x405ed8,
     on_accent: 0xffffff,
     danger: 0xc8323c,
-    code_background: 0xf0f1f5,
+    code_background: 0xf6f8fa,
     code_foreground: 0xb4308b,
     selected_opacity: 0.12,
 };
@@ -278,6 +282,103 @@ pub(super) fn markdown_code_background(cx: &App) -> Hsla {
     rgb(palette.code_background).into()
 }
 
+pub(super) fn markdown_code_border(cx: &App) -> Hsla {
+    rgb(if cx.theme().is_dark() {
+        0x414650
+    } else {
+        0xd0d7de
+    })
+    .into()
+}
+
+pub(super) fn register_code_highlighting() {
+    static REGISTER: Once = Once::new();
+    REGISTER.call_once(|| {
+        let registry = LanguageRegistry::singleton();
+        if let Some(mut language) = registry.language("go") {
+            // Color generic delimiters like their types without coloring ordinary subscripts.
+            language.highlights = format!(
+                r#"
+(type_parameter_list ["[" "]"] @type)
+(type_parameter_declaration name: (identifier) @type)
+(type_arguments ["[" "]"] @type)
+{}"#,
+                language.highlights
+            )
+            .into();
+            registry.register("go", &language);
+        }
+    });
+}
+
+pub(super) fn markdown_code_theme(dark: bool) -> Arc<HighlightTheme> {
+    static LIGHT: LazyLock<Arc<HighlightTheme>> = LazyLock::new(|| code_theme(false));
+    static DARK: LazyLock<Arc<HighlightTheme>> = LazyLock::new(|| code_theme(true));
+    if dark { DARK.clone() } else { LIGHT.clone() }
+}
+
+fn code_theme(dark: bool) -> Arc<HighlightTheme> {
+    let base = if dark {
+        HighlightTheme::default_dark()
+    } else {
+        HighlightTheme::default_light()
+    };
+    let mut theme = (*base).clone();
+    let token = |light, dark_color| -> Option<ThemeStyle> {
+        let color: Hsla = rgb(if dark { dark_color } else { light }).into();
+        Some(
+            serde_json::from_value(serde_json::json!({ "color": color }))
+                .expect("valid code token color"),
+        )
+    };
+    let syntax = &mut theme.style.syntax;
+    syntax.comment = token(0x6a737d, 0x909aa5);
+    syntax.comment_doc = syntax.comment;
+    syntax.keyword = token(0x8250df, 0xd2a8ff);
+    syntax.function = token(0x0550ae, 0x79c0ff);
+    syntax.type_ = token(0x953800, 0xffa657);
+    syntax.constructor = syntax.type_;
+    syntax.string = token(0x116329, 0x8ddb8c);
+    syntax.number = token(0xa12b18, 0xff938a);
+    syntax.boolean = syntax.number;
+    syntax.constant = syntax.number;
+    syntax.variable = token(0x24292f, 0xe6edf3);
+    syntax.property = syntax.variable;
+    theme.name = if dark {
+        "Essays Code Dark"
+    } else {
+        "Essays Code Light"
+    }
+    .into();
+    Arc::new(theme)
+}
+
+pub(super) fn code_toolbar(
+    language: Option<SharedString>,
+    code: SharedString,
+    cx: &App,
+) -> gpui_kit::Div {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_xs()
+        .text_color(theme.muted_foreground)
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .children(language.filter(|label| !label.is_empty()))
+        .child(
+            Button::new("copy-code")
+                .ghost()
+                .xsmall()
+                .icon(Icon::new(IconName::Copy).size(px(12.)))
+                .tooltip("Copy code")
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
+                }),
+        )
+}
+
 pub(super) fn style_markdown_editor<E: Styled>(editor: E, typography: &MarkdownTypography) -> E {
     with_markdown_family(
         editor
@@ -305,7 +406,7 @@ pub(super) fn style_markdown_preview(
     let font_size = px(f32::from(typography.font_size()));
     let code_size = font_size * 0.9;
     let style = TextViewStyle {
-        highlight_theme: theme.highlight_theme.clone(),
+        highlight_theme: markdown_code_theme(theme.is_dark()),
         heading_base_font_size: font_size * 0.875,
         ..TextViewStyle::default()
     }
@@ -320,18 +421,18 @@ pub(super) fn style_markdown_preview(
             _ => 1.,
         }
     })
-    .code_block(with_markdown_family(
+    .code_block(
         StyleRefinement::default()
             .bg(code_bg)
             .border_1()
-            .border_color(theme.border)
-            .rounded(theme.radius_lg)
-            .px_4()
-            .pt_7()
-            .pb_4()
+            .border_color(markdown_code_border(cx))
+            .rounded(px(6.))
+            .px(px(20.))
+            .pt(px(34.))
+            .pb(px(16.))
+            .line_height(relative(1.55))
             .text_size(code_size),
-        typography,
-    ))
+    )
     .inline_code(HighlightStyle {
         color: Some(rgb(palette.code_foreground).into()),
         background_color: Some(code_bg),
@@ -345,6 +446,7 @@ pub(super) fn style_markdown_preview(
     .table_cell(StyleRefinement::default().text_size(font_size));
     with_markdown_family(preview, typography)
         .style(style)
+        .code_block_actions(|block, _, cx| code_toolbar(block.lang(), block.code(), cx))
         .text_size(font_size)
         .line_height(relative(1.6))
         .inline_code_style(with_markdown_family(
@@ -370,4 +472,39 @@ pub(super) fn style_markdown_preview(
                 .py_3()
                 .text_color(theme.secondary_foreground),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct CopyToolbar;
+
+    impl gpui::Render for CopyToolbar {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div()
+                .size_full()
+                .child(code_toolbar(None, "\treturn nil".into(), cx))
+        }
+    }
+
+    #[gpui::test]
+    fn code_toolbar_copies_literal_code(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (_, cx) = cx.add_window_view(|_, _| CopyToolbar);
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        let position = gpui::point(px(8.), px(8.));
+        cx.simulate_mouse_move(position, None, gpui::Modifiers::default());
+        cx.simulate_click(position, gpui::Modifiers::default());
+        cx.update(|_, cx| {
+            let copied = cx.read_from_clipboard().and_then(|item| item.text());
+            assert_eq!(copied.as_deref(), Some("\treturn nil"));
+        });
+    }
 }
