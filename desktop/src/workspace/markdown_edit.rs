@@ -136,7 +136,7 @@ impl Workspace {
                     && state.selected_range() == selection
                 {
                     if live {
-                        // The current line shows Markdown source in live preview.
+                        // Move the caret past the image range so its preview appears immediately.
                         markdown.push('\n');
                     }
                     editor.update(cx, |state, cx| state.replace(markdown, window, cx));

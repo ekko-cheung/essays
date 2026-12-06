@@ -1153,6 +1153,9 @@ impl Workspace {
         };
         let image_storage = settings.image_storage.clone();
         let profile_dir = self.service.profile_dir().to_owned();
+        let live_editor = self.live_editor.clone();
+        let table_rows = self.live_preview.table_rows();
+        let graphics = self.live_preview.graphics();
         let source = || {
             div()
                 .v_flex()
@@ -1198,17 +1201,52 @@ impl Workspace {
                     div()
                         .relative()
                         .size_full()
-                        .children(self.live_preview.code_backgrounds(&self.live_editor))
+                        .children(self.live_preview.viewport_overlay(&self.live_editor))
                         .child(super::theme::style_markdown_editor(
                             Textarea::new(&self.live_editor)
                                 .size_full()
                                 .h(relative(1.))
                                 .appearance(false)
                                 .aria_label("Markdown live preview")
-                                .token(move |token, _, cx| {
+                                .token(move |token, window, cx| {
                                     let label = token.token().id();
-                                    match label.as_ref() {
+                                    let widget = match label.as_ref() {
                                         "hide" => div().size(px(0.)),
+                                        "rule" => div()
+                                            .w(token.available_width())
+                                            .h(px(1.))
+                                            .bg(cx.theme().border),
+                                        "graphic" => {
+                                            let start = token.range().start;
+                                            let index = graphics.partition_point(|block| block.end() <= start);
+                                            let rendered = graphics.get(index)
+                                                .filter(|block| block.start() <= start && start < block.end())
+                                                .and_then(|block| block.image(window, cx));
+                                            div()
+                                                .w((token.available_width() - px(8.)).max(px(0.)))
+                                                .h(token.line_height())
+                                                .truncate()
+                                                .when(rendered.is_none(), |row| row.child(token.token().text().clone()))
+                                        }
+                                        "table" => {
+                                            let width = (token.available_width() - px(8.)).max(px(0.));
+                                            let mut row = div().flex().w(width).h(token.line_height())
+                                                .border_b_1().border_color(cx.theme().border);
+                                            if let Some(data) = table_rows.get(&token.range().start) {
+                                                let cell_width = width / data.cells.len().max(1) as f32;
+                                                row = row
+                                                    .when(data.header, |row| row.bg(cx.theme().muted).font_weight(FontWeight::BOLD))
+                                                    .children(data.cells.iter().zip(data.alignment.iter()).map(|(cell, align)| {
+                                                        div().w(cell_width).flex_none().px_2()
+                                                            .border_l_1().border_color(cx.theme().border)
+                                                            .truncate()
+                                                            .when(matches!(align, markdown::mdast::AlignKind::Center), |cell| cell.text_center())
+                                                            .when(matches!(align, markdown::mdast::AlignKind::Right), |cell| cell.text_right())
+                                                            .child(cell.clone())
+                                                    }));
+                                            }
+                                            row
+                                        }
                                         "☐" | "☑" => div()
                                             .flex()
                                             .items_center()
@@ -1240,7 +1278,8 @@ impl Workspace {
                                             )
                                         }
                                         _ => div().child(label.clone()),
-                                    }
+                                    };
+                                    super::live_preview::interactive_token(widget, token, &live_editor)
                                 }),
                             &settings.markdown,
                         )),

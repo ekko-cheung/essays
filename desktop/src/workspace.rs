@@ -18,6 +18,7 @@ use essays_core::{
     tag::Tag,
 };
 use gpui_kit::{
+    base::input::InputEditsEvent,
     component::{
         ActiveTheme, StyledExt, WindowExt,
         button::{Button, ButtonVariants},
@@ -30,6 +31,10 @@ use gpui_kit::{
 };
 use std::{collections::HashSet, sync::Arc, time::Duration};
 use tokio::runtime::Handle;
+
+pub(crate) fn graphic_worker() -> bool {
+    live_preview::LivePreview::graphic_worker()
+}
 
 actions!(
     essays,
@@ -142,6 +147,10 @@ impl Workspace {
                     this.edited(cx);
                 }
             }),
+            cx.subscribe(&live_editor, |this, editor, event: &InputEditsEvent, cx| {
+                this.live_preview.document_edited(event.edits());
+                editor.update(cx, |_, cx| cx.notify());
+            }),
             cx.subscribe_in(&live_editor, window, |this, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.edited(cx);
@@ -232,6 +241,7 @@ impl Workspace {
         self.editor.update(cx, |editor, cx| {
             editor.set_value(note.as_ref().map_or("", |n| n.body_md.as_str()), window, cx);
         });
+        self.live_preview.invalidate();
         self.live_editor.update(cx, |editor, cx| {
             editor.set_value(note.as_ref().map_or("", |n| n.body_md.as_str()), window, cx);
         });
@@ -530,6 +540,7 @@ impl Workspace {
                     from.selected_range(),
                     from.is_selection_reversed(),
                 );
+                self.live_preview.invalidate();
                 self.live_editor.update(cx, |editor, cx| {
                     if editor.text().slice(..) != body.as_ref() {
                         editor.set_value(body, window, cx);

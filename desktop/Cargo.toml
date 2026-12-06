@@ -8,8 +8,11 @@ rust-version = "1.98"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 data-url = "0.3"
 dirs = "6"
+document-graphics = "0.1.9"
 essays-core = { path = "../core" }
 gpui-kit = { version = "=0.11.0", default-features = false, features = ["component", "assets", "tree-sitter-languages", "tree-sitter-markdown-inline"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+katex-native = { version = "0.1.1", features = ["raster"] }
 markdown = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 ring = "0.17"
@@ -21,8 +24,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "
 tree-sitter = "0.26"
 uuid = { version = "1", features = ["v7"] }
 
+[dev-dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.14", default-features = false, features = ["test-support"] }
+
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
-image = { version = "0.25", default-features = false, features = ["png"] }
 tray-icon = "0.24"
 
 [target.'cfg(windows)'.dependencies]

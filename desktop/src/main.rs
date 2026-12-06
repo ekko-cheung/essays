@@ -10,5 +10,7 @@ mod updates;
 mod workspace;
 
 fn main() {
-    desktop::run();
+    if !workspace::graphic_worker() {
+        desktop::run();
+    }
 }
